@@ -2,6 +2,7 @@ package io.trino.plugin.mcap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.common.collect.ImmutableSet;
 import io.trino.spi.connector.Connector;
 import io.trino.spi.connector.ConnectorMetadata;
 import io.trino.spi.connector.ConnectorSplitManager;
@@ -18,10 +19,15 @@ import org.junit.jupiter.api.Test;
 class TestMcapConnector {
 
     private Connector connector;
+    private FileAccessor fileAccessor;
 
     @BeforeEach
     void setUp() {
-        connector = new McapConnector(new LocalFileAccessor());
+        fileAccessor = new LocalFileAccessor();
+        Set<ConnectorTableFunction> tableFunctions = ImmutableSet.of(
+            new McapMetadataFunction(fileAccessor)
+        );
+        connector = new McapConnector(fileAccessor, tableFunctions);
     }
 
     @Test

@@ -22,11 +22,18 @@ import java.util.Set;
 public class McapConnector implements Connector {
 
     private final FileAccessor fileAccessor;
+    private final Set<ConnectorTableFunction> tableFunctions;
 
-    public McapConnector(FileAccessor fileAccessor) {
+    public McapConnector(
+        FileAccessor fileAccessor,
+        Set<ConnectorTableFunction> tableFunctions
+    ) {
         this.fileAccessor = requireNonNull(
             fileAccessor,
             "fileAccessor is null"
+        );
+        this.tableFunctions = ImmutableSet.copyOf(
+            requireNonNull(tableFunctions, "tableFunctions is null")
         );
     }
 
@@ -54,7 +61,9 @@ public class McapConnector implements Connector {
 
     @Override
     public Set<ConnectorTableFunction> getTableFunctions() {
-        return ImmutableSet.of(new McapMetadataFunction(fileAccessor));
+        // Return table functions injected via constructor
+        // These were bound in McapModule and retrieved from Guice injector
+        return tableFunctions;
     }
 
     @Override

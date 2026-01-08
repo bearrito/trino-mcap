@@ -6,6 +6,7 @@ import static io.trino.spi.type.VarcharType.VARCHAR;
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
+import com.google.inject.Inject;
 import io.airlift.slice.Slices;
 import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorTransactionHandle;
@@ -31,6 +32,7 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
 
     private final FileAccessor fileAccessor;
 
+    @Inject
     public McapMetadataFunction(FileAccessor fileAccessor) {
         super(
             SCHEMA_NAME,
