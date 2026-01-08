@@ -63,6 +63,57 @@ After deployment, create separate PR to:
 - Use `openspec archive <change-id> --skip-specs --yes` for tooling-only changes (always pass the change ID explicitly)
 - Run `openspec validate --strict` to confirm the archived change passes checks
 
+## Git Workflow
+
+This project uses branch-based gitflow with OpenSpec change IDs.
+
+### Workflow
+1. **Create branch**: When starting a new OpenSpec change, create a branch named after the change ID
+   ```bash
+   git checkout -b add-feature-name
+   ```
+
+2. **Develop on branch**: All work for the change happens on this branch
+   - Scaffold OpenSpec change under `openspec/changes/<change-id>/`
+   - Implement features and write tests
+   - Commit regularly with descriptive messages
+
+3. **Validate and commit**: Before merging, ensure the change is complete
+   ```bash
+   openspec validate <change-id> --strict
+   git add -A
+   git commit -m "feat: Brief description of change"
+   ```
+
+4. **Merge to main**: Once validated and approved, merge the branch
+   ```bash
+   git checkout main
+   git merge add-feature-name
+   git push origin main
+   git branch -d add-feature-name  # Delete local branch
+   ```
+
+5. **Archive on main**: After deployment, archive the change on main branch
+   ```bash
+   openspec archive <change-id> --skip-specs --yes
+   git add -A
+   git commit -m "chore: Archive <change-id>"
+   git push origin main
+   ```
+
+### Branch Naming
+- Use the OpenSpec change ID as the branch name (kebab-case)
+- Examples: `add-two-factor-auth`, `fix-s3-table-function-registration`, `refactor-file-accessor`
+
+### Commit Messages
+- Follow conventional commits format: `type: description`
+- Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`
+- Examples:
+  - `feat: Add S3FileAccessor with MinIO support`
+  - `fix: Table function registration with ClassLoader wrapper`
+  - `refactor: Extract FileAccessor interface`
+  - `chore: Archive add-s3-support change`
+
 ## Before Any Task
 
 **Context Checklist:**
