@@ -49,6 +49,10 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
             fileAccessor,
             "fileAccessor is null"
         );
+        System.err.println(
+            "[MCAP DEBUG] McapMetadataFunction constructor completed with fileAccessor: " +
+                fileAccessor.getClass().getName()
+        );
     }
 
     @Override
