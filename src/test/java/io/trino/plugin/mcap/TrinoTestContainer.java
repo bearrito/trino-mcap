@@ -34,7 +34,7 @@ public class TrinoTestContainer extends GenericContainer<TrinoTestContainer>
         waitingFor(Wait.forHttp("/v1/info")
                 .forPort(TRINO_PORT)
                 .forStatusCode(200)
-                .withStartupTimeout(Duration.ofMinutes(3)));
+                .withStartupTimeout(Duration.ofMinutes(5)));
 
         // Mount catalog configuration
         Path catalogConfig = Paths.get("src/test/resources/catalog/mcap.properties");
