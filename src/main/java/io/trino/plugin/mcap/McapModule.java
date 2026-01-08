@@ -31,11 +31,8 @@ public class McapModule implements Module {
 
     @Override
     public void configure(Binder binder) {
-        // Note: McapConfig binding skipped for now as it has no @Config properties yet
-        // Airlift's ConfigBinder requires at least one @Config annotation
-        // When we add MCAP-specific configuration (e.g., mcap.reader.buffer-size),
-        // we'll uncomment this line:
-        // configBinder(binder).bindConfig(McapConfig.class);
+        // Bind McapConfig for S3 configuration properties
+        configBinder(binder).bindConfig(McapConfig.class);
 
         // Bind table functions using Multibinder
         // This allows multiple table functions to be registered for the connector

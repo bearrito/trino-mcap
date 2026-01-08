@@ -10,48 +10,71 @@ import io.airlift.configuration.ConfigDescription;
  * and inject catalog properties. All properties are optional - the connector
  * works with default values.
  */
-public class McapConfig
-{
-    /**
-     * No specific MCAP connector configuration properties yet.
-     *
-     * S3 configuration is handled by Trino's FileSystemModule using standard
-     * S3 properties (s3.endpoint, s3.region, s3.aws-access-key, etc.) and
-     * enabling with fs.native-s3.enabled=true.
-     *
-     * This class exists to:
-     * 1. Follow Trino's standard connector configuration pattern
-     * 2. Provide a place to add MCAP-specific configuration in the future
-     * 3. Enable proper configuration validation through Airlift
-     *
-     * Future properties might include:
-     * - mcap.reader.buffer-size - Buffer size for MCAP file reading
-     * - mcap.enable-statistics - Whether to read statistics records
-     * - mcap.enable-message-indexes - Whether to use message indexes
-     */
+public class McapConfig {
+
+    private String s3Endpoint;
+    private String s3Region;
+    private String s3AccessKey;
+    private String s3SecretKey;
+    private boolean s3PathStyleAccess = true;
 
     /**
      * Creates a new McapConfig with default values.
      */
-    public McapConfig()
-    {
+    public McapConfig() {}
+
+    public String getS3Endpoint() {
+        return s3Endpoint;
     }
 
-    // Placeholder for future configuration properties
-    // Example:
-    //
-    // private DataSize readerBufferSize = DataSize.of(8, Unit.MEGABYTE);
-    //
-    // public DataSize getReaderBufferSize()
-    // {
-    //     return readerBufferSize;
-    // }
-    //
-    // @Config("mcap.reader.buffer-size")
-    // @ConfigDescription("Buffer size for MCAP file reading")
-    // public McapConfig setReaderBufferSize(DataSize readerBufferSize)
-    // {
-    //     this.readerBufferSize = readerBufferSize;
-    //     return this;
-    // }
+    @Config("mcap.s3.endpoint")
+    @ConfigDescription("S3 endpoint URL (e.g., http://minio:9000 for MinIO)")
+    public McapConfig setS3Endpoint(String s3Endpoint) {
+        this.s3Endpoint = s3Endpoint;
+        return this;
+    }
+
+    public String getS3Region() {
+        return s3Region;
+    }
+
+    @Config("mcap.s3.region")
+    @ConfigDescription("S3 region (default: us-east-1)")
+    public McapConfig setS3Region(String s3Region) {
+        this.s3Region = s3Region;
+        return this;
+    }
+
+    public String getS3AccessKey() {
+        return s3AccessKey;
+    }
+
+    @Config("mcap.s3.access-key")
+    @ConfigDescription("S3 access key")
+    public McapConfig setS3AccessKey(String s3AccessKey) {
+        this.s3AccessKey = s3AccessKey;
+        return this;
+    }
+
+    public String getS3SecretKey() {
+        return s3SecretKey;
+    }
+
+    @Config("mcap.s3.secret-key")
+    @ConfigDescription("S3 secret key")
+    public McapConfig setS3SecretKey(String s3SecretKey) {
+        this.s3SecretKey = s3SecretKey;
+        return this;
+    }
+
+    public boolean isS3PathStyleAccess() {
+        return s3PathStyleAccess;
+    }
+
+    @Config("mcap.s3.path-style-access")
+    @ConfigDescription("Use path-style access for S3 (required for MinIO)")
+    public McapConfig setS3PathStyleAccess(boolean s3PathStyleAccess) {
+        this.s3PathStyleAccess = s3PathStyleAccess;
+        return this;
+    }
 }

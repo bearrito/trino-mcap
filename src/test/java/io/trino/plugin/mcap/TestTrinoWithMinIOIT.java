@@ -16,22 +16,19 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * Integration tests for Trino MCAP connector with MinIO S3 storage.
  * Uses two containers (Trino + MinIO) on a shared Docker network.
  *
- * CURRENTLY DISABLED: Table function registration fails when S3 configuration is present.
- * The connector loads successfully, but mcap_metadata() table function does not register.
- * This appears to be a connector lifecycle issue specific to S3 configuration injection.
+ * Phase 1 (Guice Integration) completed: Table function registration issue resolved.
+ * Root cause was lack of Guice Bootstrap/Injector pattern in connector factory.
  *
  * Implementation status:
  * - S3FileAccessor implementation: COMPLETE (lazy initialization)
  * - CompositeFileAccessor routing: COMPLETE (s3:// vs local paths)
  * - Configuration injection: COMPLETE (withS3Config)
  * - MinIO TestContainers setup: COMPLETE
- * - Table function registration with S3 config: FAILING
+ * - Guice integration: COMPLETE (Bootstrap/Injector with Multibinder)
+ * - Table function registration: SHOULD WORK NOW (awaiting validation)
  *
- * See S3_IMPLEMENTATION_STATUS.md for full details and troubleshooting.
+ * See S3_IMPLEMENTATION_STATUS.md for full details.
  */
-@Disabled(
-    "Table function registration fails when S3 config is present - requires further investigation"
-)
 @Testcontainers
 class TestTrinoWithMinIOIT {
 
