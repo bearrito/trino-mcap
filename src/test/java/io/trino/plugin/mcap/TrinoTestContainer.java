@@ -77,10 +77,10 @@ public class TrinoTestContainer extends GenericContainer<TrinoTestContainer> {
 
     /**
      * Creates a JDBC connection to this Trino instance.
-     * Uses the "mcap" catalog by default.
+     * Uses the "mcap" catalog and "default" schema by default.
      */
     public Connection createConnection() throws SQLException {
-        return createConnection("mcap", "system");
+        return createConnection("mcap", "default");
     }
 
     /**

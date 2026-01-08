@@ -1,10 +1,7 @@
 package io.trino.plugin.mcap;
 
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -14,41 +11,42 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Integration tests for the MCAP connector using TestContainers.
  * Tests execute real SQL queries against a Trino container.
  */
 @Testcontainers
-public class TestMcapIntegration
-{
+public class TestMcapIntegration {
+
     @Container
     private static final TrinoTestContainer trino = new TrinoTestContainer();
 
     @BeforeAll
-    public static void setup()
-    {
+    public static void setup() {
         System.out.println("Trino container started at: " + trino.getJdbcUrl());
     }
 
     @AfterAll
-    public static void teardown()
-    {
+    public static void teardown() {
         System.out.println("Trino container stopped");
     }
 
     @Test
-    public void testBasicMetadataQuery() throws SQLException
-    {
-        String sql = "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
+    public void testBasicMetadataQuery() throws SQLException {
+        String sql =
+            "SELECT * FROM TABLE(mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             // Should return exactly one row
             assertThat(rs.next()).isTrue();
 
@@ -67,14 +65,15 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testMetadataOnlyFile() throws SQLException
-    {
-        String sql = "SELECT file_path, message_count, metadata FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/metadata-only.mcap'))";
+    public void testMetadataOnlyFile() throws SQLException {
+        String sql =
+            "SELECT file_path, message_count, metadata FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/metadata-only.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             assertThat(rs.next()).isTrue();
 
             String filePath = rs.getString("file_path");
@@ -90,14 +89,15 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testSingleChannelFile() throws SQLException
-    {
-        String sql = "SELECT file_path, channels FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/single-channel.mcap'))";
+    public void testSingleChannelFile() throws SQLException {
+        String sql =
+            "SELECT file_path, channels FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/single-channel.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             assertThat(rs.next()).isTrue();
 
             String filePath = rs.getString("file_path");
@@ -110,14 +110,15 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testMultiChannelFile() throws SQLException
-    {
-        String sql = "SELECT file_path, channels FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/multi-channel.mcap'))";
+    public void testMultiChannelFile() throws SQLException {
+        String sql =
+            "SELECT file_path, channels FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/multi-channel.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             assertThat(rs.next()).isTrue();
 
             String filePath = rs.getString("file_path");
@@ -130,16 +131,17 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testChannelUnnest() throws SQLException
-    {
-        String sql = "SELECT c.channel_id, c.topic, c.message_encoding, c.schema_name " +
-                     "FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/multi-channel.mcap')) " +
-                     "CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name)";
+    public void testChannelUnnest() throws SQLException {
+        String sql =
+            "SELECT c.channel_id, c.topic, c.message_encoding, c.schema_name " +
+            "FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/multi-channel.mcap')) " +
+            "CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name)";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             // Should have at least one channel row
             boolean hasRows = false;
             while (rs.next()) {
@@ -163,16 +165,17 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testMetadataUnnest() throws SQLException
-    {
-        String sql = "SELECT m_key, m_value " +
-                     "FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/metadata-only.mcap')) " +
-                     "CROSS JOIN UNNEST(metadata) AS m(m_key, m_value)";
+    public void testMetadataUnnest() throws SQLException {
+        String sql =
+            "SELECT m_key, m_value " +
+            "FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/metadata-only.mcap')) " +
+            "CROSS JOIN UNNEST(metadata) AS m(m_key, m_value)";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             // Should have at least one metadata entry
             boolean hasRows = false;
             while (rs.next()) {
@@ -190,14 +193,15 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testProjection() throws SQLException
-    {
-        String sql = "SELECT file_path, message_count FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
+    public void testProjection() throws SQLException {
+        String sql =
+            "SELECT file_path, message_count FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             assertThat(rs.next()).isTrue();
 
             // Should only have 2 columns
@@ -212,16 +216,17 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testUnionAllMultipleFiles() throws SQLException
-    {
-        String sql = "SELECT file_path, message_count FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap')) " +
-                     "UNION ALL " +
-                     "SELECT file_path, message_count FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/metadata-only.mcap'))";
+    public void testUnionAllMultipleFiles() throws SQLException {
+        String sql =
+            "SELECT file_path, message_count FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap')) " +
+            "UNION ALL " +
+            "SELECT file_path, message_count FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/metadata-only.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             List<String> filePaths = new ArrayList<>();
             while (rs.next()) {
                 filePaths.add(rs.getString("file_path"));
@@ -234,16 +239,17 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testWhereClause() throws SQLException
-    {
-        String sql = "SELECT file_path, message_count " +
-                     "FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap')) " +
-                     "WHERE message_count >= 0";
+    public void testWhereClause() throws SQLException {
+        String sql =
+            "SELECT file_path, message_count " +
+            "FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap')) " +
+            "WHERE message_count >= 0";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             // Filter should not exclude the row (message_count is always >= 0)
             assertThat(rs.next()).isTrue();
 
@@ -253,59 +259,65 @@ public class TestMcapIntegration
     }
 
     @Test
-    public void testFileNotFound() throws SQLException
-    {
-        String sql = "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/nonexistent.mcap'))";
+    public void testFileNotFound() throws SQLException {
+        String sql =
+            "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/nonexistent.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement()) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement()
+        ) {
             assertThatThrownBy(() -> stmt.executeQuery(sql))
-                    .isInstanceOf(SQLException.class)
-                    .hasMessageContaining("File not found");
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("File not found");
         }
     }
 
     @Test
-    public void testInvalidMcapFile() throws SQLException
-    {
-        String sql = "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/invalid-magic.mcap'))";
+    public void testInvalidMcapFile() throws SQLException {
+        String sql =
+            "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/invalid-magic.mcap'))";
 
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement()) {
-
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement()
+        ) {
             assertThatThrownBy(() -> stmt.executeQuery(sql))
-                    .isInstanceOf(SQLException.class)
-                    .hasMessageContaining("Invalid MCAP");
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("Invalid MCAP");
         }
     }
 
     @Test
-    public void testContainerStability() throws SQLException
-    {
+    public void testContainerStability() throws SQLException {
         // Run multiple error queries to ensure container doesn't crash
         for (int i = 0; i < 3; i++) {
-            try (Connection conn = trino.createConnection();
-                 Statement stmt = conn.createStatement()) {
-
-                assertThatThrownBy(() -> stmt.executeQuery("SELECT * FROM TABLE(system.mcap_metadata(PATH => '/nonexistent.mcap'))"))
-                        .isInstanceOf(SQLException.class);
+            try (
+                Connection conn = trino.createConnection();
+                Statement stmt = conn.createStatement()
+            ) {
+                assertThatThrownBy(() ->
+                    stmt.executeQuery(
+                        "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/nonexistent.mcap'))"
+                    )
+                ).isInstanceOf(SQLException.class);
             }
         }
 
         // Verify container is still working with a valid query
-        String sql = "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
-        try (Connection conn = trino.createConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-
+        String sql =
+            "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(sql)
+        ) {
             assertThat(rs.next()).isTrue();
         }
     }
 
     // Helper method to print query results for debugging
-    private void printResultSet(ResultSet rs) throws SQLException
-    {
+    private void printResultSet(ResultSet rs) throws SQLException {
         int columnCount = rs.getMetaData().getColumnCount();
 
         // Print column names
