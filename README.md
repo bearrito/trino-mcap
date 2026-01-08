@@ -48,6 +48,47 @@ connector.name=mcap
 
 3. Restart Trino
 
+### S3/MinIO Configuration
+
+To enable S3 or MinIO access, add the following properties to your catalog configuration:
+
+```properties
+connector.name=mcap
+
+# S3/MinIO endpoint (required for S3 access)
+mcap.s3.endpoint=http://minio:9000
+
+# AWS region (default: us-east-1)
+mcap.s3.region=us-east-1
+
+# Credentials (optional - uses AWS default credential chain if not specified)
+mcap.s3.access-key=your-access-key
+mcap.s3.secret-key=your-secret-key
+
+# Path-style access (required for MinIO, default: false)
+mcap.s3.path-style-access=true
+```
+
+#### AWS S3 Example
+
+```properties
+connector.name=mcap
+mcap.s3.endpoint=https://s3.amazonaws.com
+mcap.s3.region=us-west-2
+# Uses IAM role or environment variables for credentials
+```
+
+#### MinIO Example
+
+```properties
+connector.name=mcap
+mcap.s3.endpoint=http://minio.local:9000
+mcap.s3.region=us-east-1
+mcap.s3.access-key=minioadmin
+mcap.s3.secret-key=minioadmin
+mcap.s3.path-style-access=true
+```
+
 ## Usage
 
 ### Basic Query
@@ -64,10 +105,11 @@ SELECT * FROM mcap_metadata('/path/to/robot_log.mcap');
 SELECT * FROM mcap_metadata('s3://my-bucket/logs/robot_log.mcap');
 ```
 
-### Query MinIO Files
+### Query S3/MinIO Files
 
 ```sql
-SELECT * FROM mcap_metadata('http://minio:9000/bucket/robot_log.mcap');
+-- Query from S3 or MinIO using s3:// URI scheme
+SELECT * FROM mcap_metadata('s3://my-bucket/logs/robot_log.mcap');
 ```
 
 ### Result Schema
@@ -135,7 +177,6 @@ Current version focuses on metadata reading only:
 
 - **No Message Deserialization**: Does not read or decode message chunk data
 - **Single File**: Each function call processes one file (pattern matching not yet supported)
-- **Local/S3 Only**: Full S3 authentication integration pending
 - **No Predicate Pushdown**: All filtering happens after metadata is read
 
 ## Development
@@ -153,7 +194,11 @@ src/
 │   │   ├── McapMetadata.java               # Data model
 │   │   ├── Channel.java                    # Channel data model
 │   │   ├── FileAccessor.java               # File access interface
-│   │   └── LocalFileAccessor.java          # Local filesystem implementation
+│   │   ├── LocalFileAccessor.java          # Local filesystem implementation
+│   │   ├── S3FileAccessor.java             # S3/MinIO implementation
+│   │   ├── S3FileAccessorConfig.java       # S3 configuration
+│   │   ├── CompositeFileAccessor.java      # Routes to Local or S3
+│   │   └── FileAccessorFactory.java        # Creates accessors from config
 │   └── resources/
 │       └── META-INF/services/
 │           └── io.trino.spi.Plugin
@@ -196,7 +241,6 @@ Planned features for future versions:
 - **Pattern Matching**: Support for wildcards like `*.mcap`
 - **Predicate Pushdown**: Filter files by timestamp/channel before reading
 - **Catalog Integration**: Automatic MCAP file discovery
-- **Full S3 Support**: Complete S3 authentication and credential management
 
 ## Contributing
 

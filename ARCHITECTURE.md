@@ -48,7 +48,11 @@ graph TB
     subgraph "Data Processing"
         McapReader[McapReader]
         FileAccessor[FileAccessor Interface]
+        FileAccessorFactory[FileAccessorFactory]
+        CompositeFileAccessor[CompositeFileAccessor]
         LocalFileAccessor[LocalFileAccessor]
+        S3FileAccessor[S3FileAccessor]
+        S3FileAccessorConfig[S3FileAccessorConfig]
     end
     
     subgraph "Data Model"
@@ -64,7 +68,12 @@ graph TB
     
     McapPlugin --> McapConnectorFactory
     McapConnectorFactory --> McapConnector
-    McapConnectorFactory --> LocalFileAccessor
+    McapConnectorFactory --> FileAccessorFactory
+    
+    FileAccessorFactory --> CompositeFileAccessor
+    CompositeFileAccessor --> LocalFileAccessor
+    CompositeFileAccessor --> S3FileAccessor
+    S3FileAccessor --> S3FileAccessorConfig
     
     McapConnector --> McapTransactionHandle
     McapConnector --> McapMetadataFunction
@@ -84,10 +93,13 @@ graph TB
     McapReader --> McapMetadata
     McapReader --> Channel
     
-    LocalFileAccessor --> FileAccessor
+    LocalFileAccessor -.implements.-> FileAccessor
+    S3FileAccessor -.implements.-> FileAccessor
+    CompositeFileAccessor -.implements.-> FileAccessor
     
     McapReader -.throws.-> McapException
     LocalFileAccessor -.throws.-> McapException
+    S3FileAccessor -.throws.-> McapException
     McapMetadataFunctionProcessor -.throws.-> McapException
     
     McapMetadata --> Channel
@@ -334,6 +346,15 @@ classDiagram
         +exists(String path) boolean
     }
     
+    class CompositeFileAccessor {
+        -localAccessor: LocalFileAccessor
+        -s3Accessor: S3FileAccessor
+        +openFile(String path) InputStream
+        +getFileSize(String path) long
+        +exists(String path) boolean
+        -getAccessorForPath(String path) FileAccessor
+    }
+    
     class LocalFileAccessor {
         +openFile(String path) InputStream
         +getFileSize(String path) long
@@ -342,14 +363,82 @@ classDiagram
     }
     
     class S3FileAccessor {
+        -s3Client: S3Client
         +openFile(String path) InputStream
         +getFileSize(String path) long
         +exists(String path) boolean
-        -parseS3Uri(String path) S3Location
+        +parseS3Uri(String path) S3Location
     }
     
+    class S3FileAccessorConfig {
+        +endpoint: String
+        +region: String
+        +accessKey: String
+        +secretKey: String
+        +pathStyleAccess: boolean
+        +fromConfig(Map) Optional~S3FileAccessorConfig~
+    }
+    
+    class FileAccessorFactory {
+        +create(Map config) FileAccessor
+        +createLocal() FileAccessor
+    }
+    
+    FileAccessor <|.. CompositeFileAccessor
     FileAccessor <|.. LocalFileAccessor
     FileAccessor <|.. S3FileAccessor
+    CompositeFileAccessor --> LocalFileAccessor
+    CompositeFileAccessor --> S3FileAccessor
+    S3FileAccessor --> S3FileAccessorConfig
+    FileAccessorFactory --> CompositeFileAccessor
+```
+
+---
+
+### FileAccessorFactory.java
+
+**Location:** `src/main/java/io/trino/plugin/mcap/FileAccessorFactory.java`
+
+**Purpose:** Factory for creating FileAccessor instances from catalog configuration.
+
+**Key Methods:**
+- `create(Map<String, String> config)` - Creates CompositeFileAccessor with Local and optional S3
+- `createLocal()` - Creates LocalFileAccessor only
+
+**Usage Pattern:**
+```java
+// In McapConnectorFactory
+FileAccessor accessor = FileAccessorFactory.create(catalogConfig);
+return new McapConnector(accessor);
+```
+
+---
+
+### CompositeFileAccessor.java
+
+**Location:** `src/main/java/io/trino/plugin/mcap/CompositeFileAccessor.java`
+
+**Purpose:** Routes file access to Local or S3 based on URI scheme.
+
+**Key Responsibilities:**
+- Routes `s3://` URIs to S3FileAccessor
+- Routes local paths and `file://` URIs to LocalFileAccessor
+- Throws McapException if S3 requested but not configured
+
+**URI Routing:**
+- `s3://bucket/key` → S3FileAccessor
+- `/path/to/file` → LocalFileAccessor
+- `file:///path/to/file` → LocalFileAccessor
+
+**Usage Pattern:**
+```java
+CompositeFileAccessor accessor = new CompositeFileAccessor(localAccessor, s3Accessor);
+
+// Routes to S3
+accessor.openFile("s3://bucket/file.mcap");
+
+// Routes to Local
+accessor.openFile("/path/to/file.mcap");
 ```
 
 ---
@@ -389,6 +478,81 @@ InputStream is2 = accessor.openFile("file:///path/to/file.mcap");
 InputStream is3 = accessor.openFile("file:/path/to/file.mcap");
 
 long size = accessor.getFileSize("/path/to/file.mcap");
+```
+
+---
+
+### S3FileAccessor.java
+
+**Location:** `src/main/java/io/trino/plugin/mcap/S3FileAccessor.java`
+
+**Purpose:** Implementation of `FileAccessor` for S3-compatible storage (AWS S3, MinIO).
+
+**Key Responsibilities:**
+- Opens S3 objects as InputStreams using GetObject
+- Returns object sizes using HeadObject
+- Validates object existence using HeadObject
+- Parses S3 URIs to extract bucket and key
+
+**Key Methods:**
+- `openFile(String path)` - Returns ResponseInputStream from S3
+- `getFileSize(String path)` - Returns contentLength from HeadObject
+- `exists(String path)` - Returns true if HeadObject succeeds
+- `parseS3Uri(String uri)` - Extracts bucket and key from `s3://bucket/key`
+
+**S3 Client Configuration:**
+- Supports custom endpoints (for MinIO)
+- Supports path-style access (required for MinIO)
+- Supports static credentials or default credential chain
+
+**Error Handling:**
+- Throws `McapException` for:
+  - NoSuchKeyException (file not found)
+  - S3Exception (authentication, access denied)
+  - Invalid S3 URI format
+
+**Usage Pattern:**
+```java
+S3FileAccessorConfig config = S3FileAccessorConfig.fromConfig(catalogConfig).orElseThrow();
+S3FileAccessor accessor = new S3FileAccessor(config);
+
+InputStream stream = accessor.openFile("s3://my-bucket/path/to/file.mcap");
+long size = accessor.getFileSize("s3://my-bucket/path/to/file.mcap");
+boolean exists = accessor.exists("s3://my-bucket/path/to/file.mcap");
+```
+
+---
+
+### S3FileAccessorConfig.java
+
+**Location:** `src/main/java/io/trino/plugin/mcap/S3FileAccessorConfig.java`
+
+**Purpose:** Configuration holder for S3 connection settings. Parsed from catalog properties.
+
+**Configuration Properties:**
+| Property | Description | Default |
+|----------|-------------|---------|
+| `mcap.s3.endpoint` | S3 endpoint URL | (required) |
+| `mcap.s3.region` | AWS region | us-east-1 |
+| `mcap.s3.access-key` | Access key ID | (optional) |
+| `mcap.s3.secret-key` | Secret access key | (optional) |
+| `mcap.s3.path-style-access` | Use path-style URLs | false |
+
+**Key Methods:**
+- `fromConfig(Map<String, String>)` - Creates config from catalog properties, returns empty Optional if endpoint not set
+- `hasCredentials()` - Returns true if explicit credentials are configured
+- Getters for all properties
+
+**Usage Pattern:**
+```java
+Map<String, String> catalogConfig = Map.of(
+    "mcap.s3.endpoint", "http://minio:9000",
+    "mcap.s3.access-key", "minioadmin",
+    "mcap.s3.secret-key", "minioadmin",
+    "mcap.s3.path-style-access", "true"
+);
+
+Optional<S3FileAccessorConfig> config = S3FileAccessorConfig.fromConfig(catalogConfig);
 ```
 
 ---
