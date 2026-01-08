@@ -1,63 +1,61 @@
 package io.trino.plugin.mcap;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import io.trino.spi.connector.Connector;
 import io.trino.spi.connector.ConnectorMetadata;
-import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorSplitManager;
 import io.trino.spi.connector.ConnectorTransactionHandle;
+import io.trino.spi.function.FunctionProvider;
 import io.trino.spi.function.table.ConnectorTableFunction;
+import io.trino.spi.function.table.TableFunctionProcessorProvider;
 import io.trino.spi.transaction.IsolationLevel;
+import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
+class TestMcapConnector {
 
-import static org.assertj.core.api.Assertions.assertThat;
-
-class TestMcapConnector
-{
     private Connector connector;
 
     @BeforeEach
-    void setUp()
-    {
+    void setUp() {
         connector = new McapConnector(new LocalFileAccessor());
     }
 
     @Test
-    void testBeginTransaction()
-    {
+    void testBeginTransaction() {
         ConnectorTransactionHandle transaction = connector.beginTransaction(
-                IsolationLevel.READ_COMMITTED,
-                true,
-                true);
+            IsolationLevel.READ_COMMITTED,
+            true,
+            true
+        );
 
         assertThat(transaction).isNotNull();
         assertThat(transaction).isEqualTo(McapTransactionHandle.INSTANCE);
     }
 
     @Test
-    void testGetMetadata()
-    {
+    void testGetMetadata() {
         ConnectorTransactionHandle transaction = connector.beginTransaction(
-                IsolationLevel.READ_COMMITTED,
-                true,
-                true);
+            IsolationLevel.READ_COMMITTED,
+            true,
+            true
+        );
 
         ConnectorMetadata metadata = connector.getMetadata(null, transaction);
         assertThat(metadata).isNotNull();
     }
 
     @Test
-    void testGetSplitManager()
-    {
+    void testGetSplitManager() {
         ConnectorSplitManager splitManager = connector.getSplitManager();
         assertThat(splitManager).isNotNull();
     }
 
     @Test
-    void testGetTableFunctions()
-    {
+    void testGetTableFunctions() {
         Set<ConnectorTableFunction> functions = connector.getTableFunctions();
 
         assertThat(functions).isNotNull();
@@ -68,8 +66,7 @@ class TestMcapConnector
     }
 
     @Test
-    void testTableFunctionName()
-    {
+    void testTableFunctionName() {
         Set<ConnectorTableFunction> functions = connector.getTableFunctions();
         ConnectorTableFunction function = functions.iterator().next();
 
@@ -78,9 +75,30 @@ class TestMcapConnector
     }
 
     @Test
-    void testShutdown()
-    {
+    void testShutdown() {
         // Should not throw
         connector.shutdown();
+    }
+
+    @Test
+    void testGetFunctionProvider() {
+        Optional<FunctionProvider> provider = connector.getFunctionProvider();
+
+        assertThat(provider).isPresent();
+    }
+
+    @Test
+    void testFunctionProviderReturnsProcessorProvider() {
+        FunctionProvider provider = connector
+            .getFunctionProvider()
+            .orElseThrow();
+        McapMetadataFunctionHandle handle = new McapMetadataFunctionHandle(
+            "/test/path.mcap"
+        );
+
+        TableFunctionProcessorProvider processorProvider =
+            provider.getTableFunctionProcessorProvider(handle);
+
+        assertThat(processorProvider).isNotNull();
     }
 }
