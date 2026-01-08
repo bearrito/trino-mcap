@@ -2,17 +2,13 @@ package io.trino.plugin.mcap;
 
 import static java.util.Objects.requireNonNull;
 
-import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import io.trino.spi.connector.Connector;
 import io.trino.spi.connector.ConnectorMetadata;
 import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorSplitManager;
 import io.trino.spi.connector.ConnectorSplitSource;
-import io.trino.spi.connector.ConnectorTableHandle;
 import io.trino.spi.connector.ConnectorTransactionHandle;
-import io.trino.spi.connector.Constraint;
-import io.trino.spi.connector.DynamicFilter;
 import io.trino.spi.function.table.ConnectorTableFunction;
 import io.trino.spi.function.table.ConnectorTableFunctionHandle;
 import io.trino.spi.function.table.TableFunctionSplitProcessor;
@@ -24,15 +20,11 @@ import java.util.Set;
 public class McapConnector implements Connector {
 
     private final FileAccessor fileAccessor;
-    private final Set<ConnectorTableFunction> tableFunctions;
 
     public McapConnector(FileAccessor fileAccessor) {
         this.fileAccessor = requireNonNull(
             fileAccessor,
             "fileAccessor is null"
-        );
-        this.tableFunctions = ImmutableSet.of(
-            new McapMetadataFunction(fileAccessor)
         );
     }
 
@@ -60,7 +52,7 @@ public class McapConnector implements Connector {
 
     @Override
     public Set<ConnectorTableFunction> getTableFunctions() {
-        return tableFunctions;
+        return ImmutableSet.of(new McapMetadataFunction(fileAccessor));
     }
 
     @Override
@@ -76,35 +68,16 @@ public class McapConnector implements Connector {
         public ConnectorSplitSource getSplits(
             ConnectorTransactionHandle transaction,
             ConnectorSession session,
-            ConnectorTableHandle table,
-            DynamicFilter dynamicFilter,
-            Constraint constraint
+            ConnectorTableFunctionHandle function
         ) {
-            // This connector only supports table functions, not regular tables.
-            // Table functions use getTableFunctionSplitProcessor() instead of getSplits().
-            throw new UnsupportedOperationException(
-                "MCAP connector does not support regular tables. " +
-                    "Use the mcap_metadata() table function instead: " +
-                    "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/path/to/file.mcap'))"
-            );
-        }
-
-        // Override getSplits for table functions (3-parameter version from interface)
-        @Override
-        public ConnectorSplitSource getSplits(
-            ConnectorTransactionHandle transaction,
-            ConnectorSession session,
-            ConnectorTableFunctionHandle functionHandle
-        ) {
-            if (!(functionHandle instanceof McapMetadataFunctionHandle)) {
-                throw new IllegalArgumentException(
-                    "Unsupported function handle: " + functionHandle
+            if (function instanceof McapMetadataFunctionHandle mcapHandle) {
+                return new McapMetadataFunctionSplitSource(
+                    mcapHandle.getPath()
                 );
             }
-
-            McapMetadataFunctionHandle mcapHandle =
-                (McapMetadataFunctionHandle) functionHandle;
-            return new McapMetadataFunctionSplitSource(mcapHandle.getPath());
+            throw new IllegalArgumentException(
+                "Unsupported function handle: " + function
+            );
         }
     }
 

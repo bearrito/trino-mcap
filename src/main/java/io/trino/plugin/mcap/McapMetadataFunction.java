@@ -58,9 +58,9 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
     ) {
         // Extract path argument
         ScalarArgument pathArgument = (ScalarArgument) arguments.get("PATH");
-        String path = Slices.utf8Slice(
-            pathArgument.getValue().toString()
-        ).toStringUtf8();
+        io.airlift.slice.Slice pathSlice =
+            (io.airlift.slice.Slice) pathArgument.getValue();
+        String path = pathSlice.toStringUtf8();
 
         // Define output schema
         TypeOperators typeOperators = new TypeOperators();

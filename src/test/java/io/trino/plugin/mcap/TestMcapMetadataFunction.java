@@ -1,0 +1,126 @@
+package io.trino.plugin.mcap;
+
+import static io.trino.spi.type.BigintType.BIGINT;
+import static io.trino.spi.type.VarcharType.VARCHAR;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.airlift.slice.Slices;
+import io.trino.spi.function.table.Argument;
+import io.trino.spi.function.table.ConnectorTableFunction;
+import io.trino.spi.function.table.Descriptor;
+import io.trino.spi.function.table.ScalarArgument;
+import io.trino.spi.function.table.TableFunctionAnalysis;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class TestMcapMetadataFunction {
+
+    private McapMetadataFunction function;
+
+    @BeforeEach
+    void setUp() {
+        function = new McapMetadataFunction(new LocalFileAccessor());
+    }
+
+    @Test
+    void testFunctionName() {
+        assertThat(function.getName()).isEqualTo("mcap_metadata");
+    }
+
+    @Test
+    void testFunctionSchema() {
+        assertThat(function.getSchema()).isEqualTo("default");
+    }
+
+    @Test
+    void testFunctionArguments() {
+        List<?> arguments = function.getArguments();
+
+        assertThat(arguments).hasSize(1);
+    }
+
+    @Test
+    void testAnalyze() {
+        String testPath = "/test/path/file.mcap";
+        Map<String, Argument> arguments = Map.of(
+            "PATH",
+            ScalarArgument.builder()
+                .type(VARCHAR)
+                .value(Slices.utf8Slice(testPath))
+                .build()
+        );
+
+        TableFunctionAnalysis analysis = function.analyze(
+            null, // session not used
+            null, // transaction not used
+            arguments,
+            null
+        ); // access control not used
+
+        assertThat(analysis).isNotNull();
+        assertThat(analysis.getHandle()).isNotNull();
+        assertThat(analysis.getHandle()).isInstanceOf(
+            McapMetadataFunctionHandle.class
+        );
+
+        McapMetadataFunctionHandle handle =
+            (McapMetadataFunctionHandle) analysis.getHandle();
+        assertThat(handle.getPath()).isEqualTo(testPath);
+    }
+
+    @Test
+    void testAnalyzeReturnedType() {
+        String testPath = "/test/path/file.mcap";
+        Map<String, Argument> arguments = Map.of(
+            "PATH",
+            ScalarArgument.builder()
+                .type(VARCHAR)
+                .value(Slices.utf8Slice(testPath))
+                .build()
+        );
+
+        TableFunctionAnalysis analysis = function.analyze(
+            null,
+            null,
+            arguments,
+            null
+        );
+
+        assertThat(analysis.getReturnedType()).isPresent();
+        Descriptor descriptor = analysis.getReturnedType().get();
+
+        List<Descriptor.Field> fields = descriptor.getFields();
+        assertThat(fields).hasSize(7);
+
+        // Verify field names and types
+        assertThat(fields.get(0).getName()).hasValue("file_path");
+        assertThat(fields.get(0).getType()).hasValue(VARCHAR);
+
+        assertThat(fields.get(1).getName()).hasValue("file_size_bytes");
+        assertThat(fields.get(1).getType()).hasValue(BIGINT);
+
+        assertThat(fields.get(2).getName()).hasValue("message_count");
+        assertThat(fields.get(2).getType()).hasValue(BIGINT);
+
+        assertThat(fields.get(3).getName()).hasValue("start_time_ns");
+        assertThat(fields.get(3).getType()).hasValue(BIGINT);
+
+        assertThat(fields.get(4).getName()).hasValue("end_time_ns");
+        assertThat(fields.get(4).getType()).hasValue(BIGINT);
+
+        assertThat(fields.get(5).getName()).hasValue("channels");
+        // channels is ArrayType - just verify it's present
+
+        assertThat(fields.get(6).getName()).hasValue("metadata");
+        // metadata is MapType - just verify it's present
+    }
+
+    @Test
+    void testGetFileAccessor() {
+        FileAccessor accessor = function.getFileAccessor();
+        assertThat(accessor).isNotNull();
+        assertThat(accessor).isInstanceOf(LocalFileAccessor.class);
+    }
+}
