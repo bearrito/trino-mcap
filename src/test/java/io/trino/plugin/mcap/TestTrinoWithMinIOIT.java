@@ -64,7 +64,7 @@ class TestTrinoWithMinIOIT {
             Statement stmt = conn.createStatement()
         ) {
             String sql = String.format(
-                "SELECT file_path, file_size_bytes FROM TABLE(mcap_metadata(PATH => '%s'))",
+                "SELECT file_path, file_size_bytes FROM TABLE(mcap.system.mcap_metadata(PATH => '%s'))",
                 s3Uri
             );
 
@@ -84,7 +84,7 @@ class TestTrinoWithMinIOIT {
             Statement stmt = conn.createStatement()
         ) {
             String sql =
-                "SELECT file_path, file_size_bytes FROM TABLE(mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
+                "SELECT file_path, file_size_bytes FROM TABLE(mcap.system.mcap_metadata(PATH => '/test/mcap/minimal.mcap'))";
 
             ResultSet rs = stmt.executeQuery(sql);
 
@@ -106,7 +106,7 @@ class TestTrinoWithMinIOIT {
             Statement stmt = conn.createStatement()
         ) {
             String sql = String.format(
-                "SELECT file_path, message_count, metadata FROM TABLE(mcap_metadata(PATH => '%s'))",
+                "SELECT file_path, message_count, metadata FROM TABLE(mcap.system.mcap_metadata(PATH => '%s'))",
                 s3Uri
             );
 
@@ -127,7 +127,7 @@ class TestTrinoWithMinIOIT {
             Statement stmt = conn.createStatement()
         ) {
             String sql = String.format(
-                "SELECT file_path, channels FROM TABLE(mcap_metadata(PATH => '%s'))",
+                "SELECT file_path, channels FROM TABLE(mcap.system.mcap_metadata(PATH => '%s'))",
                 s3Uri
             );
 
@@ -152,9 +152,9 @@ class TestTrinoWithMinIOIT {
             // Query with UNNEST to access individual channels
             String sql = String.format(
                 """
-                SELECT c.topic, c.schema_name
-                FROM TABLE(mcap_metadata(PATH => '%s'))
-                CROSS JOIN UNNEST(channels) AS t(c)
+                SELECT channel_id, topic, message_encoding, schema_id, schema_name
+                FROM TABLE(mcap.system.mcap_metadata(PATH => '%s'))
+                CROSS JOIN UNNEST(channels) AS t(channel_id, topic, message_encoding, schema_id, schema_name)
                 """,
                 s3Uri
             );
@@ -179,7 +179,7 @@ class TestTrinoWithMinIOIT {
         ) {
             // First query local file
             ResultSet localRs = stmt.executeQuery(
-                "SELECT file_path FROM TABLE(mcap_metadata(PATH => '/test/mcap/minimal.mcap'))"
+                "SELECT file_path FROM TABLE(mcap.system.mcap_metadata(PATH => '/test/mcap/minimal.mcap'))"
             );
             assertThat(localRs.next()).isTrue();
             String localPath = localRs.getString("file_path");
@@ -189,7 +189,7 @@ class TestTrinoWithMinIOIT {
             String s3Uri = minio.getS3Uri("minimal.mcap");
             ResultSet s3Rs = stmt.executeQuery(
                 String.format(
-                    "SELECT file_path FROM TABLE(mcap_metadata(PATH => '%s'))",
+                    "SELECT file_path FROM TABLE(mcap.system.mcap_metadata(PATH => '%s'))",
                     s3Uri
                 )
             );

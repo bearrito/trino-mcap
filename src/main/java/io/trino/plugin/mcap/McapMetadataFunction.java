@@ -27,7 +27,7 @@ import java.util.Optional;
 
 public class McapMetadataFunction extends AbstractConnectorTableFunction {
 
-    private static final String SCHEMA_NAME = "default";
+    private static final String SCHEMA_NAME = "system";
     private static final String FUNCTION_NAME = "mcap_metadata";
 
     private final FileAccessor fileAccessor;

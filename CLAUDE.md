@@ -16,3 +16,11 @@ Use `@/openspec/AGENTS.md` to learn:
 Keep this managed block so 'openspec update' can refresh the instructions.
 
 <!-- OPENSPEC:END -->
+
+# Trino Core Repository
+
+This project includes a clone of the Trino core repository for reference.
+
+**Important:** The Trino repository should only be READ when diagnosing issues. Reference this repository when you need to understand Trino internals, connector patterns, or SPI interfaces.
+
+Do not modify files in the Trino repository.

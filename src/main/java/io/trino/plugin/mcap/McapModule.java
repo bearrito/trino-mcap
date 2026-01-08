@@ -46,14 +46,15 @@ public class McapModule implements Module {
         );
         System.err.println("[MCAP DEBUG] Multibinder created");
 
-        // Register McapMetadataFunction as a singleton
-        // The function will be instantiated once and reused across queries
+        // Register McapMetadataFunction via Provider pattern with ClassLoader wrapper
+        // The Provider wraps the function with ClassLoaderSafeConnectorTableFunction
+        // for proper plugin classloader isolation
         tableFunctionBinder
             .addBinding()
-            .to(McapMetadataFunction.class)
+            .toProvider(McapMetadataFunctionProvider.class)
             .in(Scopes.SINGLETON);
         System.err.println(
-            "[MCAP DEBUG] McapMetadataFunction bound to Multibinder"
+            "[MCAP DEBUG] McapMetadataFunction bound to Multibinder via Provider"
         );
 
         // Future table functions can be added here:

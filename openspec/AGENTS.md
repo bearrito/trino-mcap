@@ -454,3 +454,19 @@ openspec archive <change-id> [--yes|-y]  # Mark complete (add --yes for automati
 ```
 
 Remember: Specs are truth. Changes are proposals. Keep them in sync.
+
+## Trino Core Repository Reference
+
+A clone of the Trino core repository exists in this project for reference purposes.
+
+**Usage Guidelines:**
+- **Read-only reference**: Use only when diagnosing issues or understanding Trino internals
+- **Do not modify**: Never edit files in the Trino core repository
+- **Reference for research**: When investigating connector patterns, table function APIs, or Trino behavior
+- **Alternative to web search**: Prefer local repository for accurate version-specific information
+
+**When to use:**
+- Understanding how official Trino connectors implement features
+- Debugging classloader or plugin issues
+- Researching Trino SPI interfaces and patterns
+- Verifying API availability in specific Trino versions

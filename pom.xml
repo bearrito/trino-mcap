@@ -37,11 +37,12 @@
         </dependency>
 
         <!-- Trino Plugin Toolkit -->
+        <!-- Changed from 'provided' to 'compile' to include ClassLoaderSafeConnectorTableFunction -->
         <dependency>
             <groupId>io.trino</groupId>
             <artifactId>trino-plugin-toolkit</artifactId>
             <version>${trino.version}</version>
-            <scope>provided</scope>
+            <scope>compile</scope>
         </dependency>
 
         <!-- Airlift Bootstrap for Guice setup -->

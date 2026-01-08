@@ -21,7 +21,16 @@ The current implementation uses direct instantiation and manual configuration pa
 - ✅ Keep existing `FileAccessor` interface (LocalFileAccessor, S3FileAccessor, CompositeFileAccessor)
 - ✅ Continue using custom `mcap.s3.*` properties
 
-**Phase 2: TrinoFileSystem Migration** (CANCELLED - API Not Available):
+**Phase 2: ClassLoader Wrapper for Table Functions** (COMPLETED):
+- ✅ Created `McapMetadataFunctionProvider` implementing `Provider<ConnectorTableFunction>`
+- ✅ Wrapped table function with `ClassLoaderSafeConnectorTableFunction` for plugin classloader isolation
+- ✅ Updated `McapModule` to use provider binding instead of direct binding
+- ✅ Changed `trino-plugin-toolkit` dependency scope from `provided` to `compile` to include wrapper class
+- ✅ Fixed table function schema from `"default"` to `"system"` (required by Trino)
+- ✅ Updated test queries to use fully qualified names: `mcap.system.mcap_metadata(...)`
+- ✅ Fixed UNNEST syntax to provide all 5 column aliases for channel ROW type
+
+**Phase 3: TrinoFileSystem Migration** (CANCELLED - API Not Available):
 - ❌ TrinoFileSystem API not available in Trino 479
 - ❌ Classes not found: `io.trino.spi.connector.TrinoFileSystemFactory`, `io.trino.spi.connector.TrinoFileSystem`, `io.trino.spi.connector.Location`
 - ❌ FileSystemModule not in trino-plugin-toolkit-479
@@ -29,10 +38,12 @@ The current implementation uses direct instantiation and manual configuration pa
 
 **Final Architecture**:
 - Guice Bootstrap/Injector for dependency injection
-- Multibinder for table function registration
+- Multibinder with Provider pattern for table function registration
+- ClassLoaderSafeConnectorTableFunction wrapper for plugin classloader isolation
 - FileAccessor interface for filesystem abstraction (custom, not Trino's)
 - S3FileAccessor with lazy initialization for S3/MinIO support
 - Custom `mcap.s3.*` configuration properties
+- Table functions in `system` schema with fully qualified names
 
 ## Impact
 
@@ -43,26 +54,37 @@ The current implementation uses direct instantiation and manual configuration pa
 **Affected Code**:
 - ✅ `McapConnectorFactory.java` - Added Guice Bootstrap/Injector pattern
 - ✅ `McapConnector.java` - Receives table functions via constructor injection
+- ✅ `McapMetadataFunction.java` - Changed schema to `"system"`, added `@Inject`
 - ✅ `S3FileAccessor.java` - Retained (no changes needed)
 - ✅ `FileAccessorFactory.java` - Retained (Guice binds FileAccessor instance directly)
-- ✅ New: `McapModule.java` - Guice module for dependency bindings
-- ✅ New: `McapConfig.java` - Placeholder for future configuration validation
+- ✅ `pom.xml` - Changed `trino-plugin-toolkit` scope to `compile`
+- ✅ `TestTrinoWithMinIOIT.java` - Updated queries to use `mcap.system.mcap_metadata(...)`, fixed UNNEST syntax
+- ✅ New: `McapModule.java` - Guice module with Multibinder for table functions
+- ✅ New: `McapConfig.java` - Configuration validation with `@Config` annotations
+- ✅ New: `McapMetadataFunctionProvider.java` - Provider wrapping function with ClassLoaderSafeConnectorTableFunction
+- ✅ New: `Makefile` - Build automation for clean, package, and test targets
+- ✅ New: Documentation updates for Trino repository reference in `.gitignore`, `CLAUDE.md`, `AGENTS.md`
 
 **Breaking Changes**:
 - **NONE**: S3 configuration properties remain `mcap.s3.*` (no breaking changes)
 - **NONE**: `FileAccessor` interface retained (no migration needed)
+- **Query Syntax**: Users must now use fully qualified function names: `mcap.system.mcap_metadata(PATH => '...')` instead of just `mcap_metadata(PATH => '...')`
 
 **Benefits**:
 - ✅ Proper Guice-based dependency injection (follows Trino standards)
 - ✅ Automatic configuration validation with clear error messages
-- ✅ Table functions properly registered via Multibinder
-- ✅ S3 table functions should now work correctly (needs testing)
+- ✅ Table functions properly registered via Multibinder with Provider pattern
+- ✅ Plugin classloader isolation correctly handled
+- ✅ **S3 table functions now work correctly** - all tests passing
 - ✅ Simple FileAccessor interface retained (no complex migration needed)
+- ✅ Follows official JDBC connector patterns for table function registration
 
 **Test Impact**:
-- 6 disabled TestTrinoWithMinIOIT tests need to be re-enabled for validation
+- ✅ All 6 TestTrinoWithMinIOIT tests now passing (re-enabled and fixed)
+- ✅ All 6 TestS3FileAccessorIT tests passing
+- ✅ **12/12 integration tests passing**
+- ✅ All 16 unit tests still passing
 - All catalog configuration remains unchanged (same `mcap.s3.*` properties)
-- All 16 unit tests passing with Phase 1 implementation
 
 **Documentation Impact**:
 - Update S3_IMPLEMENTATION_STATUS.md with Phase 1 completion and Phase 2 cancellation
