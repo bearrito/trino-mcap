@@ -31,9 +31,12 @@ endif
 # The project is mounted at its host path because the tests bind-mount project
 # directories into sibling containers, and the Docker daemon resolves host paths.
 # Running as the host user keeps target/ and the Maven cache from being root-owned.
+# user.home is set explicitly because Java takes it from the image's passwd entry for
+# that uid, if there is one, and ignores HOME. Maven would then miss the mounted cache.
 DOCKER_RUN = docker run --rm --init \
 	--user $(shell id -u):$(shell id -g) \
 	-e HOME=/tmp/home \
+	-e MAVEN_OPTS=-Duser.home=/tmp/home \
 	-v "$(M2_DIR)":/tmp/home/.m2 \
 	-e MAVEN_CONFIG=/tmp/home/.m2 \
 	-v "$(CURDIR)":"$(CURDIR)" \
