@@ -31,11 +31,9 @@ public class McapModule implements Module {
 
     @Override
     public void configure(Binder binder) {
-        System.err.println("[MCAP DEBUG] McapModule.configure() called");
 
         // Bind McapConfig for S3 configuration properties
         configBinder(binder).bindConfig(McapConfig.class);
-        System.err.println("[MCAP DEBUG] McapConfig bound");
 
         // Bind table functions using Multibinder
         // This allows multiple table functions to be registered for the connector
@@ -44,7 +42,6 @@ public class McapModule implements Module {
             binder,
             ConnectorTableFunction.class
         );
-        System.err.println("[MCAP DEBUG] Multibinder created");
 
         // Register McapMetadataFunction via Provider pattern with ClassLoader wrapper
         // The Provider wraps the function with ClassLoaderSafeConnectorTableFunction
@@ -53,9 +50,6 @@ public class McapModule implements Module {
             .addBinding()
             .toProvider(McapMetadataFunctionProvider.class)
             .in(Scopes.SINGLETON);
-        System.err.println(
-            "[MCAP DEBUG] McapMetadataFunction bound to Multibinder via Provider"
-        );
 
         // Future table functions can be added here:
         // tableFunctionBinder.addBinding().to(AnotherTableFunction.class).in(Scopes.SINGLETON);

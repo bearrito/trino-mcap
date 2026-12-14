@@ -84,16 +84,6 @@ public class McapConnectorFactory implements ConnectorFactory {
         Set<ConnectorTableFunction> tableFunctions = injector.getInstance(
             Key.get(new TypeLiteral<Set<ConnectorTableFunction>>() {})
         );
-        System.err.println(
-            "[MCAP DEBUG] Retrieved " +
-                tableFunctions.size() +
-                " table functions from injector"
-        );
-        for (ConnectorTableFunction function : tableFunctions) {
-            System.err.println(
-                "[MCAP DEBUG]   - " + function.getClass().getName()
-            );
-        }
 
         // Create and return connector with injected dependencies
         return new McapConnector(fileAccessor, tableFunctions);

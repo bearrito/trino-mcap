@@ -35,11 +35,6 @@ public class McapConnector implements Connector {
         this.tableFunctions = ImmutableSet.copyOf(
             requireNonNull(tableFunctions, "tableFunctions is null")
         );
-        System.err.println(
-            "[MCAP DEBUG] McapConnector created with " +
-                this.tableFunctions.size() +
-                " table functions"
-        );
     }
 
     @Override
@@ -68,11 +63,6 @@ public class McapConnector implements Connector {
     public Set<ConnectorTableFunction> getTableFunctions() {
         // Return table functions injected via constructor
         // These were bound in McapModule and retrieved from Guice injector
-        System.err.println(
-            "[MCAP DEBUG] getTableFunctions() called, returning " +
-                tableFunctions.size() +
-                " functions"
-        );
         return tableFunctions;
     }
 

@@ -31,7 +31,7 @@ class TestMcapMetadataFunction {
 
     @Test
     void testFunctionSchema() {
-        assertThat(function.getSchema()).isEqualTo("default");
+        assertThat(function.getSchema()).isEqualTo("system");
     }
 
     @Test

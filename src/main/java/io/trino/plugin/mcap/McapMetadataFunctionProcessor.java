@@ -90,9 +90,11 @@ public class McapMetadataFunctionProcessor
         try {
             // Read MCAP file
             long fileSize = fileAccessor.getFileSize(path);
-            InputStream inputStream = fileAccessor.openFile(path);
-            McapReader reader = new McapReader(inputStream, fileSize);
-            McapMetadata metadata = reader.readMetadata(path);
+            McapMetadata metadata;
+            try (InputStream inputStream = fileAccessor.openFile(path)) {
+                McapReader reader = new McapReader(inputStream, fileSize);
+                metadata = reader.readMetadata(path);
+            }
 
             // Build output page
             Page page = buildPage(metadata);

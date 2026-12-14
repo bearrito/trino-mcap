@@ -77,7 +77,7 @@ class TestMcapConnector {
         ConnectorTableFunction function = functions.iterator().next();
 
         assertThat(function.getName()).isEqualTo("mcap_metadata");
-        assertThat(function.getSchema()).isEqualTo("default");
+        assertThat(function.getSchema()).isEqualTo("system");
     }
 
     @Test
