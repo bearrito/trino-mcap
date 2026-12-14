@@ -16,7 +16,7 @@ public class McapConfig {
     private String s3Region;
     private String s3AccessKey;
     private String s3SecretKey;
-    private boolean s3PathStyleAccess = true;
+    private boolean s3PathStyleAccess; // default false, matching S3FileAccessorConfig
 
     /**
      * Creates a new McapConfig with default values.

@@ -21,7 +21,7 @@ This connector enables SQL-based metadata inspection of MCAP files directly from
 
 ### Prerequisites
 
-- Java 17 or higher
+- JDK 25 or higher (Trino 479's SPI is compiled for Java 25)
 - Maven 3.6 or higher
 - Trino 479 or compatible version
 

@@ -46,6 +46,7 @@ public class McapReader
     private long messageCount = 0;
     private long startTimeNs = Long.MAX_VALUE;
     private long endTimeNs = 0;
+    private long position = 0;
 
     public McapReader(InputStream inputStream, long fileSize)
     {
@@ -57,54 +58,48 @@ public class McapReader
             throws IOException
     {
         // Verify magic bytes at start
-        byte[] magic = new byte[MAGIC_LENGTH];
-        int read = inputStream.read(magic);
-        if (read != MAGIC_LENGTH || !isValidMagic(magic)) {
+        byte[] magic = inputStream.readNBytes(MAGIC_LENGTH);
+        position = MAGIC_LENGTH;
+        if (!isValidMagic(magic)) {
             throw new McapException("Invalid MCAP file: incorrect magic bytes");
         }
 
         // Read records until we hit data end or EOF
         while (true) {
-            try {
-                Record record = readRecord();
-                if (record == null) {
-                    break; // EOF
-                }
-
-                switch (record.opcode) {
-                    case OP_HEADER:
-                        // Header is required but we don't need to process it for metadata
-                        break;
-                    case OP_SCHEMA:
-                        processSchema(record.data);
-                        break;
-                    case OP_CHANNEL:
-                        processChannel(record.data);
-                        break;
-                    case OP_METADATA:
-                        processMetadata(record.data);
-                        break;
-                    case OP_STATISTICS:
-                        processStatistics(record.data);
-                        break;
-                    case OP_DATA_END:
-                        // Reached data end, but continue reading summary section
-                        break;
-                    case OP_MESSAGE:
-                    case OP_CHUNK:
-                        // Skip message data - we only care about metadata
-                        break;
-                    case OP_FOOTER:
-                        // Reached footer
-                        return buildMetadata(filePath);
-                    default:
-                        // Unknown opcode, skip
-                        break;
-                }
+            Record record = readRecord();
+            if (record == null) {
+                break; // EOF
             }
-            catch (IOException e) {
-                // Likely reached EOF or footer
-                break;
+
+            switch (record.opcode) {
+                case OP_HEADER:
+                    // Header is required but we don't need to process it for metadata
+                    break;
+                case OP_SCHEMA:
+                    processSchema(record.data);
+                    break;
+                case OP_CHANNEL:
+                    processChannel(record.data);
+                    break;
+                case OP_METADATA:
+                    processMetadata(record.data);
+                    break;
+                case OP_STATISTICS:
+                    processStatistics(record.data);
+                    break;
+                case OP_DATA_END:
+                    // Reached data end, but continue reading summary section
+                    break;
+                case OP_MESSAGE:
+                case OP_CHUNK:
+                    // Skip message data - we only care about metadata
+                    break;
+                case OP_FOOTER:
+                    // Reached footer
+                    return buildMetadata(filePath);
+                default:
+                    // Unknown opcode, skip
+                    break;
             }
         }
 
@@ -135,24 +130,48 @@ public class McapReader
         byte opcode = (byte) opcodeInt;
 
         // Read record length (8 bytes, little-endian)
-        byte[] lengthBytes = new byte[8];
-        int read = inputStream.read(lengthBytes);
-        if (read != 8) {
-            return null; // EOF or incomplete record
+        // readNBytes blocks until all bytes arrive; plain read() may return
+        // fewer bytes than requested, e.g. on S3/network streams
+        byte[] lengthBytes = inputStream.readNBytes(8);
+        if (lengthBytes.length != 8) {
+            throw new McapException("Truncated MCAP file: incomplete record header for opcode 0x"
+                    + Integer.toHexString(opcodeInt));
         }
         long recordLength = ByteBuffer.wrap(lengthBytes).order(ByteOrder.LITTLE_ENDIAN).getLong();
+
+        // Check against the file size before reading or skipping: skip() on some
+        // streams (e.g. FileInputStream) silently moves past end of file
+        long recordEnd = position + 9 + recordLength;
+        if (recordLength < 0 || recordEnd > fileSize) {
+            throw new McapException("Truncated MCAP file: record with opcode 0x" + Integer.toHexString(opcodeInt)
+                    + " at offset " + position + " declares " + recordLength + " bytes but file size is " + fileSize);
+        }
+        position = recordEnd;
+
+        // Skip records we don't parse (chunks can be many MB) without buffering them
+        if (!isParsedOpcode(opcode)) {
+            inputStream.skipNBytes(recordLength);
+            return new Record(opcode, null);
+        }
 
         // Read record data
         if (recordLength > Integer.MAX_VALUE) {
             throw new McapException("Record too large: " + recordLength);
         }
-        byte[] data = new byte[(int) recordLength];
-        read = inputStream.read(data);
-        if (read != recordLength) {
-            throw new McapException("Incomplete record: expected " + recordLength + " bytes, got " + read);
+        byte[] data = inputStream.readNBytes((int) recordLength);
+        if (data.length != recordLength) {
+            throw new McapException("Incomplete record: expected " + recordLength + " bytes, got " + data.length);
         }
 
         return new Record(opcode, data);
+    }
+
+    private static boolean isParsedOpcode(byte opcode)
+    {
+        return opcode == OP_SCHEMA
+                || opcode == OP_CHANNEL
+                || opcode == OP_METADATA
+                || opcode == OP_STATISTICS;
     }
 
     private void processSchema(byte[] data)
