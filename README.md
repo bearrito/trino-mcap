@@ -21,14 +21,16 @@ This connector enables SQL-based metadata inspection of MCAP files directly from
 
 ### Prerequisites
 
-- JDK 25 or higher (Trino 479's SPI is compiled for Java 25)
-- Maven 3.6 or higher
+- Docker and `make`. The Makefile runs Maven in a JDK 25 container, so you don't need Java or Maven installed
 - Trino 479 or compatible version
+
+To build without Docker, install JDK 25 or higher (Trino 479's SPI is compiled for Java 25) and
+Maven 3.6 or higher, then add `LOCAL=1` to any `make` command.
 
 ### Build
 
 ```bash
-mvn clean package
+make clean package
 ```
 
 This creates a plugin archive in `target/trino-mcap-1.0-SNAPSHOT.jar`.
@@ -218,8 +220,13 @@ src/
 ### Running Tests
 
 ```bash
-mvn test
+make test-unit         # no Docker access needed by the tests themselves
+make test-integration  # starts Trino and MinIO containers
+make test              # everything
 ```
+
+The integration targets give the build container access to your Docker socket so that
+Testcontainers can start Trino and MinIO. The other targets don't.
 
 ### Generating Test MCAP Files
 
