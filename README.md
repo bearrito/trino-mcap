@@ -65,8 +65,9 @@ fs.native-local.enabled=true
 local.location=/data/mcap
 ```
 
-Only files under `local.location` can be read, and they must be available on every Trino node. Set
-`local.location=/` to allow any file the Trino process can read.
+Only files under `local.location` can be read, and they must be available on every Trino node. Symbolic
+links inside it are followed only if they lead to somewhere else inside it. Set `local.location=/` to
+allow any file the Trino process can read.
 
 #### S3
 

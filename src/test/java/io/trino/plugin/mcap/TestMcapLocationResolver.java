@@ -3,7 +3,10 @@ package io.trino.plugin.mcap;
 import io.trino.filesystem.local.LocalFileSystemConfig;
 import io.trino.spi.ErrorType;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -112,5 +115,65 @@ class TestMcapLocationResolver
     private static void assertResolves(McapLocationResolver resolver, String path, String expected)
     {
         assertThat(resolver.resolve(path).toString()).isEqualTo(expected);
+    }
+
+    @Test
+    void testSymbolicLinksMustStayInsideLocalLocation(@TempDir Path tempDir)
+            throws IOException
+    {
+        Path root = Files.createDirectory(tempDir.resolve("root"));
+        Path outside = Files.createDirectory(tempDir.resolve("outside"));
+        Files.writeString(outside.resolve("secret.mcap"), "secret");
+        Files.createDirectory(root.resolve("sub"));
+        Files.writeString(root.resolve("sub/x.mcap"), "x");
+        Files.createSymbolicLink(root.resolve("dirlink"), outside);
+        Files.createSymbolicLink(root.resolve("filelink.mcap"), outside.resolve("secret.mcap"));
+        Files.createSymbolicLink(root.resolve("insidelink"), root.resolve("sub"));
+        McapLocationResolver resolver = withRoot(root.toString());
+
+        for (String path : new String[] {
+                root + "/dirlink/secret.mcap",
+                "file://" + root + "/dirlink/secret.mcap",
+                root + "/filelink.mcap",
+                "local:///dirlink/secret.mcap",
+                "local:///filelink.mcap"}) {
+            assertThatThrownBy(() -> resolver.resolve(path))
+                    .as(path)
+                    .isInstanceOf(McapException.class)
+                    .hasMessageContaining("is a symbolic link to a location outside local.location");
+        }
+        assertResolves(resolver, root + "/insidelink/x.mcap", "local:///insidelink/x.mcap");
+        assertResolves(resolver, root + "/sub/missing.mcap", "local:///sub/missing.mcap");
+    }
+
+    @Test
+    void testLocalLocationThatIsASymbolicLink(@TempDir Path tempDir)
+            throws IOException
+    {
+        Path realRoot = Files.createDirectory(tempDir.resolve("real"));
+        Path linkedRoot = Files.createSymbolicLink(tempDir.resolve("linked"), realRoot);
+        Files.writeString(realRoot.resolve("x.mcap"), "x");
+        McapLocationResolver resolver = withRoot(linkedRoot.toString());
+
+        assertResolves(resolver, linkedRoot + "/x.mcap", "local:///x.mcap");
+        assertResolves(resolver, realRoot.toRealPath() + "/x.mcap", "local:///x.mcap");
+    }
+
+    @Test
+    void testLocalUriEscapeIsRejected()
+    {
+        assertThatThrownBy(() -> RESOLVER.resolve("local:///../etc/x.mcap"))
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("outside local.location");
+    }
+
+    @Test
+    void testFileSchemeIsCaseInsensitive()
+    {
+        assertResolves(RESOLVER, "FILE:///data/x.mcap", "local:///x.mcap");
+        assertResolves(RESOLVER, "File:///data/x.mcap", "local:///x.mcap");
+        assertThatThrownBy(() -> RESOLVER.resolve("FILE:///etc/x.mcap"))
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("outside local.location");
     }
 }
