@@ -8,6 +8,8 @@ import java.io.FileInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -233,6 +235,34 @@ class TestMcapReader
                     .isInstanceOf(McapException.class)
                     .hasMessageContaining("Truncated MCAP file");
         }
+    }
+
+    @Test
+    void testTruncatedOnRecordBoundaryFails()
+            throws Exception
+    {
+        // The second record starts at byte 42, so this file is the magic plus one whole record
+        byte[] full = Files.readAllBytes(Paths.get(TEST_RESOURCES + "multi-channel.mcap"));
+        byte[] truncated = Arrays.copyOf(full, 42);
+
+        McapReader reader = new McapReader(new ByteArrayInputStream(truncated), truncated.length);
+        assertThatThrownBy(() -> reader.readMetadata("truncated.mcap"))
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("no footer record found");
+    }
+
+    @Test
+    void testHugeRecordLengthFails()
+            throws Exception
+    {
+        // Adding this length to the current position overflows a long
+        byte[] corrupt = Files.readAllBytes(Paths.get(TEST_RESOURCES + "multi-channel.mcap"));
+        ByteBuffer.wrap(corrupt).order(ByteOrder.LITTLE_ENDIAN).putLong(43, Long.MAX_VALUE);
+
+        McapReader reader = new McapReader(new ByteArrayInputStream(corrupt), corrupt.length);
+        assertThatThrownBy(() -> reader.readMetadata("corrupt.mcap"))
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("declares " + Long.MAX_VALUE + " bytes");
     }
 
     private static class OneByteAtATimeInputStream

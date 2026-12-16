@@ -64,11 +64,13 @@ public class McapReader
             throw new McapException("Invalid MCAP file: incorrect magic bytes");
         }
 
-        // Read records until we hit data end or EOF
+        // Read records until we hit the footer
         while (true) {
             Record record = readRecord();
             if (record == null) {
-                break; // EOF
+                // Every complete MCAP file ends with a footer, so reaching EOF first
+                // means the file was cut off on a record boundary
+                throw new McapException("Truncated MCAP file: no footer record found");
             }
 
             switch (record.opcode) {
@@ -102,8 +104,6 @@ public class McapReader
                     break;
             }
         }
-
-        return buildMetadata(filePath);
     }
 
     private boolean isValidMagic(byte[] magic)
@@ -141,12 +141,13 @@ public class McapReader
 
         // Check against the file size before reading or skipping: skip() on some
         // streams (e.g. FileInputStream) silently moves past end of file
-        long recordEnd = position + 9 + recordLength;
-        if (recordLength < 0 || recordEnd > fileSize) {
+        // Compare by subtraction: adding a corrupt, huge length to position could overflow
+        long dataStart = position + 9;
+        if (recordLength < 0 || recordLength > fileSize - dataStart) {
             throw new McapException("Truncated MCAP file: record with opcode 0x" + Integer.toHexString(opcodeInt)
                     + " at offset " + position + " declares " + recordLength + " bytes but file size is " + fileSize);
         }
-        position = recordEnd;
+        position = dataStart + recordLength;
 
         // Skip records we don't parse (chunks can be many MB) without buffering them
         if (!isParsedOpcode(opcode)) {
