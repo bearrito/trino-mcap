@@ -388,9 +388,9 @@ public class McapReader
         return new McapMetadata(
                 filePath,
                 fileSize,
-                statistics == null ? OptionalLong.empty() : OptionalLong.of(statistics.messageCount()),
-                statistics == null ? OptionalLong.empty() : OptionalLong.of(statistics.startTime()),
-                statistics == null ? OptionalLong.empty() : OptionalLong.of(statistics.endTime()),
+                statistics == null ? OptionalLong.empty() : unsigned(statistics.messageCount()),
+                statistics == null ? OptionalLong.empty() : unsigned(statistics.startTime()),
+                statistics == null ? OptionalLong.empty() : unsigned(statistics.endTime()),
                 channelList,
                 metadata);
     }
@@ -439,6 +439,15 @@ public class McapReader
     private static ByteBuffer littleEndian(ByteBuffer buffer)
     {
         return buffer.order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    /**
+     * Statistics are uint64; values of 2^63 and above do not fit a BIGINT and read as negative,
+     * so they are reported as NULL rather than as a wrong number.
+     */
+    private static OptionalLong unsigned(long value)
+    {
+        return value < 0 ? OptionalLong.empty() : OptionalLong.of(value);
     }
 
     private void checkRetained()

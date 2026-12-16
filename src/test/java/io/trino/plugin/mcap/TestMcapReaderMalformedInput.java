@@ -111,6 +111,19 @@ class TestMcapReaderMalformedInput
     }
 
     @Test
+    void testStatisticsAboveSignedRangeAreAbsent()
+            throws IOException
+    {
+        byte[] file = new McapFileBuilder().dataEnd().startSummary().statistics(-1, 0x8000000000000000L, Long.MAX_VALUE).build();
+
+        McapMetadata metadata = read(file);
+
+        assertThat(metadata.getMessageCount()).isEmpty();
+        assertThat(metadata.getStartTimeNs()).isEmpty();
+        assertThat(metadata.getEndTimeNs()).hasValue(Long.MAX_VALUE);
+    }
+
+    @Test
     void testChunksWithoutSummaryAreUnsupported()
     {
         // Channels would only be inside the (compressed, unread) chunk: returning none would be wrong
