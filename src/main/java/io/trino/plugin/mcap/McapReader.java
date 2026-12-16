@@ -47,6 +47,7 @@ public class McapReader
     private long startTimeNs = Long.MAX_VALUE;
     private long endTimeNs = 0;
     private long position = 0;
+    private String filePath = "";
 
     public McapReader(InputStream inputStream, long fileSize)
     {
@@ -57,11 +58,12 @@ public class McapReader
     public McapMetadata readMetadata(String filePath)
             throws IOException
     {
+        this.filePath = filePath;
         // Verify magic bytes at start
         byte[] magic = inputStream.readNBytes(MAGIC_LENGTH);
         position = MAGIC_LENGTH;
         if (!isValidMagic(magic)) {
-            throw new McapException("Invalid MCAP file: incorrect magic bytes");
+            throw corrupt("incorrect magic bytes");
         }
 
         // Read records until we hit the footer
@@ -70,7 +72,7 @@ public class McapReader
             if (record == null) {
                 // Every complete MCAP file ends with a footer, so reaching EOF first
                 // means the file was cut off on a record boundary
-                throw new McapException("Truncated MCAP file: no footer record found");
+                throw corrupt("truncated, no footer record found");
             }
 
             switch (record.opcode) {
@@ -106,6 +108,11 @@ public class McapReader
         }
     }
 
+    private McapException corrupt(String detail)
+    {
+        return new McapException(McapErrorCode.MCAP_CORRUPT_FILE, "Invalid MCAP file " + filePath + ": " + detail);
+    }
+
     private boolean isValidMagic(byte[] magic)
     {
         if (magic.length != MAGIC_LENGTH) {
@@ -134,7 +141,7 @@ public class McapReader
         // fewer bytes than requested, e.g. on S3/network streams
         byte[] lengthBytes = inputStream.readNBytes(8);
         if (lengthBytes.length != 8) {
-            throw new McapException("Truncated MCAP file: incomplete record header for opcode 0x"
+            throw corrupt("truncated, incomplete record header for opcode 0x"
                     + Integer.toHexString(opcodeInt));
         }
         long recordLength = ByteBuffer.wrap(lengthBytes).order(ByteOrder.LITTLE_ENDIAN).getLong();
@@ -144,7 +151,7 @@ public class McapReader
         // Compare by subtraction: adding a corrupt, huge length to position could overflow
         long dataStart = position + 9;
         if (recordLength < 0 || recordLength > fileSize - dataStart) {
-            throw new McapException("Truncated MCAP file: record with opcode 0x" + Integer.toHexString(opcodeInt)
+            throw corrupt("truncated, record with opcode 0x" + Integer.toHexString(opcodeInt)
                     + " at offset " + position + " declares " + recordLength + " bytes but file size is " + fileSize);
         }
         position = dataStart + recordLength;
@@ -157,11 +164,11 @@ public class McapReader
 
         // Read record data
         if (recordLength > Integer.MAX_VALUE) {
-            throw new McapException("Record too large: " + recordLength);
+            throw corrupt("record too large: " + recordLength + " bytes");
         }
         byte[] data = inputStream.readNBytes((int) recordLength);
         if (data.length != recordLength) {
-            throw new McapException("Incomplete record: expected " + recordLength + " bytes, got " + data.length);
+            throw corrupt("truncated, expected " + recordLength + " record bytes, got " + data.length);
         }
 
         return new Record(opcode, data);

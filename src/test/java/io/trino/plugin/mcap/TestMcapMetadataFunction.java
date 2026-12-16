@@ -2,9 +2,12 @@ package io.trino.plugin.mcap;
 
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.VarcharType.VARCHAR;
+import static io.trino.spi.StandardErrorCode.INVALID_FUNCTION_ARGUMENT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.airlift.slice.Slices;
+import io.trino.spi.TrinoException;
 import io.trino.spi.function.table.Argument;
 import io.trino.spi.function.table.ConnectorTableFunction;
 import io.trino.spi.function.table.Descriptor;
@@ -115,5 +118,19 @@ class TestMcapMetadataFunction {
 
         assertThat(fields.get(6).getName()).hasValue("metadata");
         // metadata is MapType - just verify it's present
+    }
+
+    @Test
+    void testNullPathIsUserError() {
+        Map<String, Argument> arguments = Map.of(
+            "PATH",
+            ScalarArgument.builder().type(VARCHAR).value(null).build()
+        );
+
+        assertThatThrownBy(() -> function.analyze(null, null, arguments, null))
+            .isInstanceOf(TrinoException.class)
+            .hasMessage("PATH must not be null")
+            .extracting(e -> ((TrinoException) e).getErrorCode())
+            .isEqualTo(INVALID_FUNCTION_ARGUMENT.toErrorCode());
     }
 }

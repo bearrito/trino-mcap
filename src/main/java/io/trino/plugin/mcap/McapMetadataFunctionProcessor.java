@@ -1,5 +1,9 @@
 package io.trino.plugin.mcap;
 
+import static io.trino.plugin.mcap.McapErrorCode.MCAP_FILESYSTEM_ERROR;
+import static io.trino.plugin.mcap.McapErrorCode.MCAP_FILESYSTEM_NOT_ENABLED;
+import static io.trino.plugin.mcap.McapErrorCode.MCAP_FILE_NOT_FOUND;
+import static io.trino.plugin.mcap.McapErrorCode.MCAP_INVALID_PATH;
 import static io.trino.spi.function.table.TableFunctionProcessorState.Finished.FINISHED;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.VarcharType.VARCHAR;
@@ -24,6 +28,7 @@ import io.trino.spi.type.TypeOperators;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.NoSuchFileException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -105,10 +110,10 @@ public class McapMetadataFunctionProcessor
             finished = true;
 
             return TableFunctionProcessorState.Processed.produced(page);
-        } catch (FileNotFoundException e) {
-            throw new McapException("File not found: " + path, e);
+        } catch (FileNotFoundException | NoSuchFileException e) {
+            throw new McapException(MCAP_FILE_NOT_FOUND, "File not found: " + path, e);
         } catch (IOException e) {
-            throw new McapException("Failed to read MCAP file: " + path, e);
+            throw new McapException(MCAP_FILESYSTEM_ERROR, "Failed to read MCAP file " + path + ": " + e.getMessage(), e);
         }
     }
 
@@ -116,17 +121,17 @@ public class McapMetadataFunctionProcessor
         Location location = locationResolver.resolve(path);
         try {
             return fileSystem.newInputFile(location);
-        } catch (IllegalArgumentException e) {
-            // Trino throws this when no filesystem is enabled for the scheme
-            throw new McapException(
-                "Cannot read " +
-                    path +
-                    ": " +
-                    e.getMessage() +
-                    ". Check that its filesystem is enabled in the catalog properties, " +
-                    "for example fs.native-s3.enabled=true",
-                e
-            );
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            // Trino's filesystem manager uses this message when no filesystem is enabled for the scheme
+            if (e.getMessage() != null && e.getMessage().startsWith("No factory for location")) {
+                throw new McapException(
+                    MCAP_FILESYSTEM_NOT_ENABLED,
+                    "Cannot read " + path + ": no filesystem is enabled for this location. " +
+                        "Enable it in the catalog properties, for example fs.native-s3.enabled=true",
+                    e
+                );
+            }
+            throw new McapException(MCAP_INVALID_PATH, "Invalid path '" + path + "': " + e.getMessage(), e);
         }
     }
 

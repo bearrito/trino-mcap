@@ -1,6 +1,7 @@
 package io.trino.plugin.mcap;
 
 import io.trino.filesystem.local.LocalFileSystemConfig;
+import io.trino.spi.ErrorType;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
@@ -61,6 +62,46 @@ class TestMcapLocationResolver
                     .isInstanceOf(McapException.class)
                     .hasMessageContaining("Invalid path");
         }
+    }
+
+    @Test
+    void testLocalLocationItselfIsRejected()
+    {
+        for (String path : new String[] {"/data", "/data/", "file:///data", "/data/logs/.."}) {
+            assertThatThrownBy(() -> RESOLVER.resolve(path))
+                    .as(path)
+                    .isInstanceOf(McapException.class)
+                    .hasMessageContaining("is the local.location directory");
+        }
+    }
+
+    @Test
+    void testFileUriWithHostIsRejected()
+    {
+        for (String path : new String[] {"file://host/data/x.mcap", "file://localhost/data/x.mcap"}) {
+            assertThatThrownBy(() -> RESOLVER.resolve(path))
+                    .as(path)
+                    .isInstanceOf(McapException.class)
+                    .hasMessageContaining("file: URIs with a host are not supported");
+        }
+    }
+
+    @Test
+    void testErrorsAreUserErrors()
+    {
+        assertErrorCode(RESOLVER, "/etc/x.mcap", McapErrorCode.MCAP_INVALID_PATH);
+        assertErrorCode(RESOLVER, "relative/x.mcap", McapErrorCode.MCAP_INVALID_PATH);
+        assertErrorCode(new McapLocationResolver(Optional.empty()), "/data/x.mcap", McapErrorCode.MCAP_FILESYSTEM_NOT_ENABLED);
+    }
+
+    private static void assertErrorCode(McapLocationResolver resolver, String path, McapErrorCode expected)
+    {
+        assertThatThrownBy(() -> resolver.resolve(path))
+                .as(path)
+                .isInstanceOfSatisfying(McapException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(expected.toErrorCode());
+                    assertThat(e.getErrorCode().getType()).isEqualTo(ErrorType.USER_ERROR);
+                });
     }
 
     private static McapLocationResolver withRoot(String root)

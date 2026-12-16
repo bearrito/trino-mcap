@@ -175,7 +175,7 @@ class TestMcapReader
         McapReader reader = new McapReader(new ByteArrayInputStream(truncated), truncated.length);
         assertThatThrownBy(() -> reader.readMetadata("truncated.mcap"))
                 .isInstanceOf(McapException.class)
-                .hasMessageContaining("Truncated MCAP file");
+                .hasMessageContaining("truncated");
     }
 
     @Test
@@ -233,7 +233,7 @@ class TestMcapReader
             McapReader reader = new McapReader(inputStream, Files.size(truncated));
             assertThatThrownBy(() -> reader.readMetadata(truncated.toString()))
                     .isInstanceOf(McapException.class)
-                    .hasMessageContaining("Truncated MCAP file");
+                    .hasMessageContaining("truncated");
         }
     }
 

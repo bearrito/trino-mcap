@@ -37,7 +37,50 @@ class TestMcapMetadataFunctionProcessor
     {
         assertThatThrownBy(() -> processor(ROOT + "/missing.mcap").process())
                 .isInstanceOf(McapException.class)
-                .hasMessageContaining("File not found: " + ROOT + "/missing.mcap");
+                .hasMessageContaining("File not found: " + ROOT + "/missing.mcap")
+                .extracting(e -> ((McapException) e).getErrorCode())
+                .isEqualTo(McapErrorCode.MCAP_FILE_NOT_FOUND.toErrorCode());
+    }
+
+    @Test
+    void testCorruptFileIsUserErrorNamingThePath()
+    {
+        String path = ROOT + "/invalid-magic.mcap";
+        assertThatThrownBy(() -> processor(path).process())
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("Invalid MCAP file " + path)
+                .extracting(e -> ((McapException) e).getErrorCode())
+                .isEqualTo(McapErrorCode.MCAP_CORRUPT_FILE.toErrorCode());
+    }
+
+    @Test
+    void testDisabledFilesystemGetsEnableHint()
+    {
+        TrinoFileSystem fileSystem = new LocalFileSystem(ROOT)
+        {
+            @Override
+            public TrinoInputFile newInputFile(Location location)
+            {
+                throw new IllegalArgumentException("No factory for location: " + location);
+            }
+        };
+
+        assertThatThrownBy(() -> new McapMetadataFunctionProcessor(fileSystem, RESOLVER, "s3://bucket/x.mcap").process())
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("fs.native-s3.enabled=true")
+                .extracting(e -> ((McapException) e).getErrorCode())
+                .isEqualTo(McapErrorCode.MCAP_FILESYSTEM_NOT_ENABLED.toErrorCode());
+    }
+
+    @Test
+    void testOtherFilesystemArgumentErrorsAreInvalidPath()
+    {
+        assertThatThrownBy(() -> processor("local:///../outside.mcap").process())
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("Invalid path 'local:///../outside.mcap'")
+                .hasMessageNotContaining("fs.native-s3.enabled")
+                .extracting(e -> ((McapException) e).getErrorCode())
+                .isEqualTo(McapErrorCode.MCAP_INVALID_PATH.toErrorCode());
     }
 
     @Test

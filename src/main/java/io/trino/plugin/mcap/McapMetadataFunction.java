@@ -1,11 +1,13 @@
 package io.trino.plugin.mcap;
 
+import static io.trino.spi.StandardErrorCode.INVALID_FUNCTION_ARGUMENT;
 import static io.trino.spi.function.table.ReturnTypeSpecification.GenericTable.GENERIC_TABLE;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.VarcharType.VARCHAR;
 
 import com.google.common.collect.ImmutableList;
 import io.airlift.slice.Slices;
+import io.trino.spi.TrinoException;
 import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorTransactionHandle;
 import io.trino.spi.function.table.AbstractConnectorTableFunction;
@@ -53,6 +55,9 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
         ScalarArgument pathArgument = (ScalarArgument) arguments.get("PATH");
         io.airlift.slice.Slice pathSlice =
             (io.airlift.slice.Slice) pathArgument.getValue();
+        if (pathSlice == null) {
+            throw new TrinoException(INVALID_FUNCTION_ARGUMENT, "PATH must not be null");
+        }
         String path = pathSlice.toStringUtf8();
 
         // Define output schema

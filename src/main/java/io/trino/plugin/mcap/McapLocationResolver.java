@@ -7,6 +7,8 @@ import io.trino.filesystem.local.LocalFileSystemConfig;
 import java.nio.file.Path;
 import java.util.Optional;
 
+import static io.trino.plugin.mcap.McapErrorCode.MCAP_FILESYSTEM_NOT_ENABLED;
+import static io.trino.plugin.mcap.McapErrorCode.MCAP_INVALID_PATH;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -37,21 +39,27 @@ public class McapLocationResolver
             location = Location.of(path);
         }
         catch (IllegalArgumentException e) {
-            throw new McapException("Invalid path '" + path + "': " + e.getMessage(), e);
+            throw new McapException(MCAP_INVALID_PATH, "Invalid path '" + path + "': " + e.getMessage(), e);
         }
 
-        boolean serverPath = location.scheme().isEmpty()
-                || (location.scheme().get().equals("file") && location.host().isEmpty());
-        if (!serverPath) {
+        boolean fileUri = location.scheme().isPresent() && location.scheme().get().equals("file");
+        if (fileUri && location.host().isPresent()) {
+            throw new McapException(MCAP_INVALID_PATH,
+                    "Invalid path '" + path + "': file: URIs with a host are not supported, use file:///path/to/file");
+        }
+        if (location.scheme().isPresent() && !fileUri) {
             return location;
         }
 
-        Path root = localRoot.orElseThrow(() -> new McapException(
+        Path root = localRoot.orElseThrow(() -> new McapException(MCAP_FILESYSTEM_NOT_ENABLED,
                 "Cannot read " + path + ": local files are not enabled. "
                         + "Set fs.native-local.enabled=true and local.location in the catalog properties"));
         Path file = Path.of("/" + location.path()).normalize();
         if (!file.startsWith(root)) {
-            throw new McapException("Cannot read " + path + ": it is outside local.location (" + root + ")");
+            throw new McapException(MCAP_INVALID_PATH, "Cannot read " + path + ": it is outside local.location (" + root + ")");
+        }
+        if (file.equals(root)) {
+            throw new McapException(MCAP_INVALID_PATH, "Cannot read " + path + ": it is the local.location directory, not a file");
         }
         return Location.of("local:///" + root.relativize(file));
     }
