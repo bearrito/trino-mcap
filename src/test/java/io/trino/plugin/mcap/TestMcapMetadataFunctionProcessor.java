@@ -1,13 +1,18 @@
 package io.trino.plugin.mcap;
 
+import io.trino.filesystem.Location;
+import io.trino.filesystem.TrinoFileSystem;
+import io.trino.filesystem.TrinoInputFile;
+import io.trino.filesystem.TrinoInputStream;
+import io.trino.filesystem.local.LocalFileSystem;
+import io.trino.filesystem.local.LocalFileSystemConfig;
+import io.trino.filesystem.local.LocalInputFile;
+import io.trino.spi.function.table.TableFunctionProcessorState.Processed;
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayInputStream;
-import java.io.FilterInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.file.Path;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,63 +20,112 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TestMcapMetadataFunctionProcessor
 {
-    private static final String TEST_FILE = "src/test/resources/mcap/multi-channel.mcap";
+    private static final Path ROOT = Path.of("src/test/resources/mcap").toAbsolutePath();
+    private static final McapLocationResolver RESOLVER =
+            new McapLocationResolver(Optional.of(new LocalFileSystemConfig().setLocation(ROOT)));
+
+    @Test
+    void testReadsLocalFile()
+    {
+        Processed state = (Processed) processor(ROOT + "/multi-channel.mcap").process();
+
+        assertThat(state.getResult().getPositionCount()).isEqualTo(1);
+    }
+
+    @Test
+    void testFileNotFound()
+    {
+        assertThatThrownBy(() -> processor(ROOT + "/missing.mcap").process())
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("File not found: " + ROOT + "/missing.mcap");
+    }
 
     @Test
     void testStreamClosedAfterSuccessfulRead()
-            throws Exception
     {
-        AtomicBoolean closed = new AtomicBoolean();
-        byte[] data = Files.readAllBytes(Paths.get(TEST_FILE));
-
-        processor(data, closed).process();
-
-        assertThat(closed).isTrue();
+        assertStreamClosed("multi-channel.mcap", false);
     }
 
     @Test
     void testStreamClosedAfterFailedRead()
     {
-        AtomicBoolean closed = new AtomicBoolean();
-        byte[] notMcap = "not an mcap file".getBytes();
-
-        assertThatThrownBy(() -> processor(notMcap, closed).process())
-                .isInstanceOf(McapException.class);
-        assertThat(closed).isTrue();
+        assertStreamClosed("invalid-magic.mcap", true);
     }
 
-    private static McapMetadataFunctionProcessor processor(byte[] data, AtomicBoolean closed)
+    private static void assertStreamClosed(String fileName, boolean expectFailure)
     {
-        FileAccessor accessor = new FileAccessor()
+        AtomicBoolean closed = new AtomicBoolean();
+        TrinoFileSystem fileSystem = new LocalFileSystem(ROOT)
         {
             @Override
-            public InputStream openFile(String path)
+            public TrinoInputFile newInputFile(Location location)
             {
-                return new FilterInputStream(new ByteArrayInputStream(data))
+                return new LocalInputFile(location, ROOT.resolve(location.path()))
                 {
                     @Override
-                    public void close()
+                    public TrinoInputStream newStream()
                             throws IOException
                     {
-                        closed.set(true);
-                        super.close();
+                        return new CloseTrackingInputStream(super.newStream(), closed);
                     }
                 };
             }
-
-            @Override
-            public long getFileSize(String path)
-            {
-                return data.length;
-            }
-
-            @Override
-            public boolean exists(String path)
-            {
-                return true;
-            }
         };
-        // The processor does not use the session
-        return new McapMetadataFunctionProcessor(null, accessor, "test.mcap");
+
+        var processor = new McapMetadataFunctionProcessor(fileSystem, RESOLVER, ROOT + "/" + fileName);
+        if (expectFailure) {
+            assertThatThrownBy(processor::process).isInstanceOf(McapException.class);
+        }
+        else {
+            processor.process();
+        }
+        assertThat(closed).isTrue();
+    }
+
+    private static McapMetadataFunctionProcessor processor(String path)
+    {
+        return new McapMetadataFunctionProcessor(new LocalFileSystem(ROOT), RESOLVER, path);
+    }
+
+    private static class CloseTrackingInputStream
+            extends TrinoInputStream
+    {
+        private final TrinoInputStream delegate;
+        private final AtomicBoolean closed;
+
+        CloseTrackingInputStream(TrinoInputStream delegate, AtomicBoolean closed)
+        {
+            this.delegate = delegate;
+            this.closed = closed;
+        }
+
+        @Override
+        public long getPosition()
+                throws IOException
+        {
+            return delegate.getPosition();
+        }
+
+        @Override
+        public void seek(long position)
+                throws IOException
+        {
+            delegate.seek(position);
+        }
+
+        @Override
+        public int read()
+                throws IOException
+        {
+            return delegate.read();
+        }
+
+        @Override
+        public void close()
+                throws IOException
+        {
+            closed.set(true);
+            delegate.close();
+        }
     }
 }

@@ -3,6 +3,9 @@ package io.trino.plugin.mcap;
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableSet;
+import com.google.inject.Inject;
+import io.airlift.bootstrap.LifeCycleManager;
+import io.trino.filesystem.TrinoFileSystemFactory;
 import io.trino.spi.connector.Connector;
 import io.trino.spi.connector.ConnectorMetadata;
 import io.trino.spi.connector.ConnectorSession;
@@ -21,16 +24,29 @@ import java.util.Set;
 
 public class McapConnector implements Connector {
 
-    private final FileAccessor fileAccessor;
+    private final LifeCycleManager lifeCycleManager;
+    private final TrinoFileSystemFactory fileSystemFactory;
+    private final McapLocationResolver locationResolver;
     private final Set<ConnectorTableFunction> tableFunctions;
 
+    @Inject
     public McapConnector(
-        FileAccessor fileAccessor,
+        LifeCycleManager lifeCycleManager,
+        TrinoFileSystemFactory fileSystemFactory,
+        McapLocationResolver locationResolver,
         Set<ConnectorTableFunction> tableFunctions
     ) {
-        this.fileAccessor = requireNonNull(
-            fileAccessor,
-            "fileAccessor is null"
+        this.lifeCycleManager = requireNonNull(
+            lifeCycleManager,
+            "lifeCycleManager is null"
+        );
+        this.fileSystemFactory = requireNonNull(
+            fileSystemFactory,
+            "fileSystemFactory is null"
+        );
+        this.locationResolver = requireNonNull(
+            locationResolver,
+            "locationResolver is null"
         );
         this.tableFunctions = ImmutableSet.copyOf(
             requireNonNull(tableFunctions, "tableFunctions is null")
@@ -68,20 +84,26 @@ public class McapConnector implements Connector {
 
     @Override
     public Optional<FunctionProvider> getFunctionProvider() {
-        return Optional.of(new McapFunctionProvider(fileAccessor));
+        return Optional.of(new McapFunctionProvider(fileSystemFactory, locationResolver));
     }
 
     @Override
     public void shutdown() {
-        // No resources to clean up
+        // Closes filesystem clients, such as the S3 client
+        lifeCycleManager.stop();
     }
 
     private static class McapFunctionProvider implements FunctionProvider {
 
-        private final FileAccessor fileAccessor;
+        private final TrinoFileSystemFactory fileSystemFactory;
+        private final McapLocationResolver locationResolver;
 
-        public McapFunctionProvider(FileAccessor fileAccessor) {
-            this.fileAccessor = fileAccessor;
+        public McapFunctionProvider(
+            TrinoFileSystemFactory fileSystemFactory,
+            McapLocationResolver locationResolver
+        ) {
+            this.fileSystemFactory = fileSystemFactory;
+            this.locationResolver = locationResolver;
         }
 
         @Override
@@ -89,7 +111,7 @@ public class McapConnector implements Connector {
             ConnectorTableFunctionHandle functionHandle
         ) {
             if (functionHandle instanceof McapMetadataFunctionHandle) {
-                return new McapTableFunctionProcessorProvider(fileAccessor);
+                return new McapTableFunctionProcessorProvider(fileSystemFactory, locationResolver);
             }
             throw new IllegalArgumentException(
                 "Unsupported function handle: " + functionHandle
@@ -101,10 +123,15 @@ public class McapConnector implements Connector {
         implements TableFunctionProcessorProvider
     {
 
-        private final FileAccessor fileAccessor;
+        private final TrinoFileSystemFactory fileSystemFactory;
+        private final McapLocationResolver locationResolver;
 
-        public McapTableFunctionProcessorProvider(FileAccessor fileAccessor) {
-            this.fileAccessor = fileAccessor;
+        public McapTableFunctionProcessorProvider(
+            TrinoFileSystemFactory fileSystemFactory,
+            McapLocationResolver locationResolver
+        ) {
+            this.fileSystemFactory = fileSystemFactory;
+            this.locationResolver = locationResolver;
         }
 
         @Override
@@ -125,8 +152,8 @@ public class McapConnector implements Connector {
             }
 
             return new McapMetadataFunctionProcessor(
-                session,
-                fileAccessor,
+                fileSystemFactory.create(session),
+                locationResolver,
                 mcapSplit.getPath()
             );
         }

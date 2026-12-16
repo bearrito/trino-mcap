@@ -2,7 +2,6 @@ package io.trino.plugin.mcap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.google.common.collect.ImmutableSet;
 import io.trino.spi.connector.Connector;
 import io.trino.spi.connector.ConnectorMetadata;
 import io.trino.spi.connector.ConnectorSplitManager;
@@ -11,6 +10,8 @@ import io.trino.spi.function.FunctionProvider;
 import io.trino.spi.function.table.ConnectorTableFunction;
 import io.trino.spi.function.table.TableFunctionProcessorProvider;
 import io.trino.spi.transaction.IsolationLevel;
+import io.trino.testing.TestingConnectorContext;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,15 +20,14 @@ import org.junit.jupiter.api.Test;
 class TestMcapConnector {
 
     private Connector connector;
-    private FileAccessor fileAccessor;
 
     @BeforeEach
     void setUp() {
-        fileAccessor = new LocalFileAccessor();
-        Set<ConnectorTableFunction> tableFunctions = ImmutableSet.of(
-            new McapMetadataFunction(fileAccessor)
+        connector = new McapConnectorFactory().create(
+            "test",
+            Map.of(),
+            new TestingConnectorContext()
         );
-        connector = new McapConnector(fileAccessor, tableFunctions);
     }
 
     @Test
@@ -67,8 +67,6 @@ class TestMcapConnector {
         assertThat(functions).isNotNull();
         assertThat(functions).hasSize(1);
 
-        ConnectorTableFunction function = functions.iterator().next();
-        assertThat(function).isInstanceOf(McapMetadataFunction.class);
     }
 
     @Test

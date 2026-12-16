@@ -63,7 +63,7 @@ help:
 	@echo "  package          - Build plugin JAR with dependencies"
 	@echo "  test             - Run all tests"
 	@echo "  test-unit        - Run tests that don't need Docker"
-	@echo "  test-integration - Run tests that start Trino/MinIO containers"
+	@echo "  test-integration - Run tests that start Trino/S3 containers"
 	@echo "  pull             - Pull the latest build image ($(BUILD_IMAGE))"
 	@echo "  shell            - Open a shell in the build container"
 	@echo "  all              - Same as package (default)"

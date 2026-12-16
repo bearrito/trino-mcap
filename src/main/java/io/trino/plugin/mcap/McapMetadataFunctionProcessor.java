@@ -6,12 +6,14 @@ import static io.trino.spi.type.VarcharType.VARCHAR;
 
 import com.google.common.collect.ImmutableList;
 import io.airlift.slice.Slices;
+import io.trino.filesystem.Location;
+import io.trino.filesystem.TrinoFileSystem;
+import io.trino.filesystem.TrinoInputFile;
 import io.trino.spi.Page;
 import io.trino.spi.block.ArrayBlockBuilder;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.block.MapBlockBuilder;
 import io.trino.spi.block.RowBlockBuilder;
-import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.function.table.TableFunctionProcessorState;
 import io.trino.spi.function.table.TableFunctionSplitProcessor;
 import io.trino.spi.type.ArrayType;
@@ -19,6 +21,7 @@ import io.trino.spi.type.MapType;
 import io.trino.spi.type.RowType;
 import io.trino.spi.type.Type;
 import io.trino.spi.type.TypeOperators;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -29,19 +32,19 @@ public class McapMetadataFunctionProcessor
     implements TableFunctionSplitProcessor
 {
 
-    private final ConnectorSession session;
-    private final FileAccessor fileAccessor;
+    private final TrinoFileSystem fileSystem;
+    private final McapLocationResolver locationResolver;
     private final String path;
     private final List<Type> outputTypes;
     private boolean finished;
 
     public McapMetadataFunctionProcessor(
-        ConnectorSession session,
-        FileAccessor fileAccessor,
+        TrinoFileSystem fileSystem,
+        McapLocationResolver locationResolver,
         String path
     ) {
-        this.session = session;
-        this.fileAccessor = fileAccessor;
+        this.fileSystem = fileSystem;
+        this.locationResolver = locationResolver;
         this.path = path;
         this.outputTypes = buildOutputTypes();
         this.finished = false;
@@ -89,9 +92,10 @@ public class McapMetadataFunctionProcessor
 
         try {
             // Read MCAP file
-            long fileSize = fileAccessor.getFileSize(path);
+            TrinoInputFile inputFile = openInputFile();
+            long fileSize = inputFile.length();
             McapMetadata metadata;
-            try (InputStream inputStream = fileAccessor.openFile(path)) {
+            try (InputStream inputStream = inputFile.newStream()) {
                 McapReader reader = new McapReader(inputStream, fileSize);
                 metadata = reader.readMetadata(path);
             }
@@ -101,8 +105,28 @@ public class McapMetadataFunctionProcessor
             finished = true;
 
             return TableFunctionProcessorState.Processed.produced(page);
+        } catch (FileNotFoundException e) {
+            throw new McapException("File not found: " + path, e);
         } catch (IOException e) {
             throw new McapException("Failed to read MCAP file: " + path, e);
+        }
+    }
+
+    private TrinoInputFile openInputFile() {
+        Location location = locationResolver.resolve(path);
+        try {
+            return fileSystem.newInputFile(location);
+        } catch (IllegalArgumentException e) {
+            // Trino throws this when no filesystem is enabled for the scheme
+            throw new McapException(
+                "Cannot read " +
+                    path +
+                    ": " +
+                    e.getMessage() +
+                    ". Check that its filesystem is enabled in the catalog properties, " +
+                    "for example fs.native-s3.enabled=true",
+                e
+            );
         }
     }
 

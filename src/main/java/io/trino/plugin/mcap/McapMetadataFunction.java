@@ -3,10 +3,8 @@ package io.trino.plugin.mcap;
 import static io.trino.spi.function.table.ReturnTypeSpecification.GenericTable.GENERIC_TABLE;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.VarcharType.VARCHAR;
-import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
-import com.google.inject.Inject;
 import io.airlift.slice.Slices;
 import io.trino.spi.connector.ConnectorSession;
 import io.trino.spi.connector.ConnectorTransactionHandle;
@@ -30,10 +28,7 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
     private static final String SCHEMA_NAME = "system";
     private static final String FUNCTION_NAME = "mcap_metadata";
 
-    private final FileAccessor fileAccessor;
-
-    @Inject
-    public McapMetadataFunction(FileAccessor fileAccessor) {
+    public McapMetadataFunction() {
         super(
             SCHEMA_NAME,
             FUNCTION_NAME,
@@ -44,10 +39,6 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
                     .build()
             ),
             GENERIC_TABLE
-        );
-        this.fileAccessor = requireNonNull(
-            fileAccessor,
-            "fileAccessor is null"
         );
     }
 
@@ -111,9 +102,5 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
             .handle(handle)
             .returnedType(returnedType)
             .build();
-    }
-
-    public FileAccessor getFileAccessor() {
-        return fileAccessor;
     }
 }

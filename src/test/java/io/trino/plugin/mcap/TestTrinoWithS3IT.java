@@ -1,63 +1,49 @@
 package io.trino.plugin.mcap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.Network;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Integration tests for Trino MCAP connector with MinIO S3 storage.
- * Uses two containers (Trino + MinIO) on a shared Docker network.
- *
- * Phase 1 (Guice Integration) completed: Table function registration issue resolved.
- * Root cause was lack of Guice Bootstrap/Injector pattern in connector factory.
- *
- * Implementation status:
- * - S3FileAccessor implementation: COMPLETE (lazy initialization)
- * - CompositeFileAccessor routing: COMPLETE (s3:// vs local paths)
- * - Configuration injection: COMPLETE (withS3Config)
- * - MinIO TestContainers setup: COMPLETE
- * - Guice integration: COMPLETE (Bootstrap/Injector with Multibinder)
- * - Table function registration: SHOULD WORK NOW (awaiting validation)
- *
- * See S3_IMPLEMENTATION_STATUS.md for full details.
+ * Integration tests for the MCAP connector reading from S3-compatible storage.
+ * Runs Trino and S3Mock on a shared Docker network.
  */
 @Testcontainers
-class TestTrinoWithMinIOIT {
+class TestTrinoWithS3IT {
 
     static Network network = Network.newNetwork();
 
     @Container
-    static MinIOTestContainer minio = new MinIOTestContainer()
-        .withNetwork(network)
-        .withNetworkAliases("minio");
+    static S3TestContainer s3 = new S3TestContainer(network);
 
     @Container
     static TrinoTestContainer trino = new TrinoTestContainer()
         .withSharedNetwork(network)
         // Use internal hostname for container-to-container communication
         .withS3Config(
-            "http://minio:9000",
-            MinIOTestContainer.DEFAULT_USER,
-            MinIOTestContainer.DEFAULT_PASSWORD
+            S3TestContainer.INTERNAL_ENDPOINT,
+            S3TestContainer.ACCESS_KEY,
+            S3TestContainer.SECRET_KEY
         )
-        .dependsOn(minio);
+        .dependsOn(s3);
 
     @BeforeAll
-    static void setup() {
-        minio.uploadTestFiles();
+    static void setup() throws Exception {
+        s3.uploadTestFiles();
     }
 
     @Test
     void testQueryS3McapFile() throws Exception {
-        String s3Uri = minio.getS3Uri("minimal.mcap");
+        String s3Uri = s3.getS3Uri("minimal.mcap");
 
         try (
             Connection conn = trino.createConnection();
@@ -99,7 +85,7 @@ class TestTrinoWithMinIOIT {
     @Test
     void testQueryS3McapMetadata() throws Exception {
         // Use metadata-only.mcap which has metadata records
-        String s3Uri = minio.getS3Uri("metadata-only.mcap");
+        String s3Uri = s3.getS3Uri("metadata-only.mcap");
 
         try (
             Connection conn = trino.createConnection();
@@ -120,7 +106,7 @@ class TestTrinoWithMinIOIT {
     @Test
     void testQueryS3WithChannels() throws Exception {
         // Use single-channel.mcap which has channel data
-        String s3Uri = minio.getS3Uri("single-channel.mcap");
+        String s3Uri = s3.getS3Uri("single-channel.mcap");
 
         try (
             Connection conn = trino.createConnection();
@@ -143,7 +129,7 @@ class TestTrinoWithMinIOIT {
     @Test
     void testQueryMultiChannelS3() throws Exception {
         // Use multi-channel.mcap
-        String s3Uri = minio.getS3Uri("multi-channel.mcap");
+        String s3Uri = s3.getS3Uri("multi-channel.mcap");
 
         try (
             Connection conn = trino.createConnection();
@@ -186,7 +172,7 @@ class TestTrinoWithMinIOIT {
             assertThat(localPath).startsWith("/test/mcap/");
 
             // Then query S3 file in same session
-            String s3Uri = minio.getS3Uri("minimal.mcap");
+            String s3Uri = s3.getS3Uri("minimal.mcap");
             ResultSet s3Rs = stmt.executeQuery(
                 String.format(
                     "SELECT file_path FROM TABLE(mcap.system.mcap_metadata(PATH => '%s'))",
@@ -196,6 +182,28 @@ class TestTrinoWithMinIOIT {
             assertThat(s3Rs.next()).isTrue();
             String s3Path = s3Rs.getString("file_path");
             assertThat(s3Path).startsWith("s3://");
+        }
+    }
+
+    @Test
+    void testS3FileNotFound() throws Exception {
+        String s3Uri = s3.getS3Uri("nonexistent.mcap");
+
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement()
+        ) {
+            assertThatThrownBy(() ->
+                stmt
+                    .executeQuery(
+                        "SELECT * FROM TABLE(system.mcap_metadata(PATH => '" +
+                            s3Uri +
+                            "'))"
+                    )
+                    .next()
+            )
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining("File not found: " + s3Uri);
         }
     }
 }

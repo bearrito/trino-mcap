@@ -6,7 +6,6 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.util.Map;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -91,7 +90,7 @@ public class TrinoTestContainer extends GenericContainer<TrinoTestContainer> {
      * Configures S3 access for the MCAP catalog.
      * Uses the provided S3 endpoint and credentials.
      *
-     * @param endpoint The S3 endpoint URL (e.g., "http://minio:9000")
+     * @param endpoint The S3 endpoint URL (e.g., "http://s3:9090")
      * @param accessKey The S3 access key
      * @param secretKey The S3 secret key
      * @return this container for chaining
@@ -104,11 +103,14 @@ public class TrinoTestContainer extends GenericContainer<TrinoTestContainer> {
         String catalogConfig = String.format(
             """
             connector.name=mcap
-            mcap.s3.endpoint=%s
-            mcap.s3.access-key=%s
-            mcap.s3.secret-key=%s
-            mcap.s3.path-style-access=true
-            mcap.s3.region=us-east-1
+            fs.native-local.enabled=true
+            local.location=/test/mcap
+            fs.native-s3.enabled=true
+            s3.endpoint=%s
+            s3.aws-access-key=%s
+            s3.aws-secret-key=%s
+            s3.path-style-access=true
+            s3.region=us-east-1
             """,
             endpoint,
             accessKey,
@@ -117,28 +119,6 @@ public class TrinoTestContainer extends GenericContainer<TrinoTestContainer> {
 
         withCopyToContainer(
             Transferable.of(catalogConfig.getBytes()),
-            CATALOG_DIR + "/mcap.properties"
-        );
-        useCustomCatalogConfig = true;
-        return this;
-    }
-
-    /**
-     * Configures S3 access using a map of configuration properties.
-     *
-     * @param s3Config Map of S3 configuration properties
-     * @return this container for chaining
-     */
-    public TrinoTestContainer withS3Config(Map<String, String> s3Config) {
-        StringBuilder catalogConfig = new StringBuilder(
-            "connector.name=mcap\n"
-        );
-        s3Config.forEach((key, value) ->
-            catalogConfig.append(key).append("=").append(value).append("\n")
-        );
-
-        withCopyToContainer(
-            Transferable.of(catalogConfig.toString().getBytes()),
             CATALOG_DIR + "/mcap.properties"
         );
         useCustomCatalogConfig = true;

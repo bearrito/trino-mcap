@@ -47,12 +47,9 @@ graph TB
     
     subgraph "Data Processing"
         McapReader[McapReader]
-        FileAccessor[FileAccessor Interface]
-        FileAccessorFactory[FileAccessorFactory]
-        CompositeFileAccessor[CompositeFileAccessor]
-        LocalFileAccessor[LocalFileAccessor]
-        S3FileAccessor[S3FileAccessor]
-        S3FileAccessorConfig[S3FileAccessorConfig]
+        McapLocationResolver[McapLocationResolver]
+        FileSystemModule[Trino FileSystemModule]
+        TrinoFileSystem[Trino TrinoFileSystem]
     end
     
     subgraph "Data Model"
@@ -68,12 +65,8 @@ graph TB
     
     McapPlugin --> McapConnectorFactory
     McapConnectorFactory --> McapConnector
-    McapConnectorFactory --> FileAccessorFactory
-    
-    FileAccessorFactory --> CompositeFileAccessor
-    CompositeFileAccessor --> LocalFileAccessor
-    CompositeFileAccessor --> S3FileAccessor
-    S3FileAccessor --> S3FileAccessorConfig
+    McapConnectorFactory --> FileSystemModule
+    FileSystemModule --> TrinoFileSystem
     
     McapConnector --> McapTransactionHandle
     McapConnector --> McapMetadataFunction
@@ -81,25 +74,19 @@ graph TB
     McapConnector --> McapMetadataFunctionProcessor
     
     McapMetadataFunction --> McapMetadataFunctionHandle
-    McapMetadataFunction --> FileAccessor
     
     McapMetadataFunctionSplitSource --> McapMetadataFunctionSplit
     
     McapMetadataFunctionProcessor --> McapReader
-    McapMetadataFunctionProcessor --> FileAccessor
+    McapMetadataFunctionProcessor --> McapLocationResolver
+    McapMetadataFunctionProcessor --> TrinoFileSystem
     McapMetadataFunctionProcessor --> McapMetadata
     
-    McapReader --> FileAccessor
     McapReader --> McapMetadata
     McapReader --> Channel
     
-    LocalFileAccessor -.implements.-> FileAccessor
-    S3FileAccessor -.implements.-> FileAccessor
-    CompositeFileAccessor -.implements.-> FileAccessor
-    
     McapReader -.throws.-> McapException
-    LocalFileAccessor -.throws.-> McapException
-    S3FileAccessor -.throws.-> McapException
+    McapLocationResolver -.throws.-> McapException
     McapMetadataFunctionProcessor -.throws.-> McapException
     
     McapMetadata --> Channel
@@ -141,7 +128,7 @@ graph TB
 **Key Responsibilities:**
 - Implements `io.trino.spi.connector.ConnectorFactory`
 - Creates `McapConnector` instances
-- Initializes file accessor (currently `LocalFileAccessor`)
+- Builds the Guice injector, including Trino's `FileSystemModule` for file access
 - Returns connector name "mcap"
 
 **Key Methods:**
@@ -149,7 +136,8 @@ graph TB
 - `create(String catalogName, Map<String, String> config, ConnectorContext context)` - Creates new connector instance
 
 **Dependencies:**
-- Creates: `McapConnector`, `LocalFileAccessor`
+- Creates: `McapConnector`
+- Uses: `McapModule`, `FileSystemModule`
 
 **Usage Pattern:**
 ```java
@@ -184,7 +172,7 @@ McapConnector connector = factory.create("mcap", config, context);
 - `McapSplitManager` - Handles split generation for table functions
 
 **Dependencies:**
-- Uses: `FileAccessor`, `McapTransactionHandle`, `McapMetadataFunction`
+- Uses: `TrinoFileSystemFactory`, `McapLocationResolver`, `LifeCycleManager`, `McapTransactionHandle`, `McapMetadataFunction`
 - Creates: `McapMetadataFunctionSplitSource`, `McapMetadataFunctionProcessor`
 
 **Usage Pattern:**
@@ -320,240 +308,30 @@ try {
 
 ## File Access Layer
 
-### FileAccessor.java (Interface)
+Files are read through Trino's own filesystem layer (`trino-filesystem` and
+`trino-filesystem-manager`), the same code the Hive, Iceberg and Delta Lake connectors use.
+`McapConnectorFactory` installs `FileSystemModule`, which provides a `TrinoFileSystemFactory` that
+picks a filesystem by URI scheme: local files, S3, Azure or Google Cloud Storage. Each is enabled
+and configured with Trino's standard catalog properties; see the README.
 
-**Location:** `src/main/java/io/trino/plugin/mcap/FileAccessor.java`
+`McapConnector.shutdown()` stops the `LifeCycleManager`, which closes filesystem clients.
 
-**Purpose:** Abstraction for file I/O operations. Enables testing and future support for remote storage (S3, MinIO).
+### McapLocationResolver.java
 
-**Key Methods:**
-- `InputStream openFile(String path) throws IOException` - Open file for reading
-- `long getFileSize(String path) throws IOException` - Get file size
-- `boolean exists(String path)` - Check if file exists
+**Location:** `src/main/java/io/trino/plugin/mcap/McapLocationResolver.java`
 
-**Design Benefits:**
-- Testable with mock implementations
-- Extensible for S3, MinIO, HDFS, etc.
-- Decouples file access from business logic
+**Purpose:** Converts the function's PATH argument to a Trino `Location`.
 
-**Implementation Strategy:**
-```mermaid
-classDiagram
-    class FileAccessor {
-        <<interface>>
-        +openFile(String path) InputStream
-        +getFileSize(String path) long
-        +exists(String path) boolean
-    }
-    
-    class CompositeFileAccessor {
-        -localAccessor: LocalFileAccessor
-        -s3Accessor: S3FileAccessor
-        +openFile(String path) InputStream
-        +getFileSize(String path) long
-        +exists(String path) boolean
-        -getAccessorForPath(String path) FileAccessor
-    }
-    
-    class LocalFileAccessor {
-        +openFile(String path) InputStream
-        +getFileSize(String path) long
-        +exists(String path) boolean
-        -normalizePath(String path) Path
-    }
-    
-    class S3FileAccessor {
-        -s3Client: S3Client
-        +openFile(String path) InputStream
-        +getFileSize(String path) long
-        +exists(String path) boolean
-        +parseS3Uri(String path) S3Location
-    }
-    
-    class S3FileAccessorConfig {
-        +endpoint: String
-        +region: String
-        +accessKey: String
-        +secretKey: String
-        +pathStyleAccess: boolean
-        +fromConfig(Map) Optional~S3FileAccessorConfig~
-    }
-    
-    class FileAccessorFactory {
-        +create(Map config) FileAccessor
-        +createLocal() FileAccessor
-    }
-    
-    FileAccessor <|.. CompositeFileAccessor
-    FileAccessor <|.. LocalFileAccessor
-    FileAccessor <|.. S3FileAccessor
-    CompositeFileAccessor --> LocalFileAccessor
-    CompositeFileAccessor --> S3FileAccessor
-    S3FileAccessor --> S3FileAccessorConfig
-    FileAccessorFactory --> CompositeFileAccessor
-```
+Trino's local filesystem treats every path as relative to `local.location`. With a root of `/data`,
+it reads `file:///data/x.mcap` as `/data/data/x.mcap`. So that a path means the file a user would
+expect, plain absolute paths and `file:` URIs are treated as paths on the server and rewritten:
 
----
-
-### FileAccessorFactory.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/FileAccessorFactory.java`
-
-**Purpose:** Factory for creating FileAccessor instances from catalog configuration.
-
-**Key Methods:**
-- `create(Map<String, String> config)` - Creates CompositeFileAccessor with Local and optional S3
-- `createLocal()` - Creates LocalFileAccessor only
-
-**Usage Pattern:**
-```java
-// In McapConnectorFactory
-FileAccessor accessor = FileAccessorFactory.create(catalogConfig);
-return new McapConnector(accessor);
-```
-
----
-
-### CompositeFileAccessor.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/CompositeFileAccessor.java`
-
-**Purpose:** Routes file access to Local or S3 based on URI scheme.
-
-**Key Responsibilities:**
-- Routes `s3://` URIs to S3FileAccessor
-- Routes local paths and `file://` URIs to LocalFileAccessor
-- Throws McapException if S3 requested but not configured
-
-**URI Routing:**
-- `s3://bucket/key` → S3FileAccessor
-- `/path/to/file` → LocalFileAccessor
-- `file:///path/to/file` → LocalFileAccessor
-
-**Usage Pattern:**
-```java
-CompositeFileAccessor accessor = new CompositeFileAccessor(localAccessor, s3Accessor);
-
-// Routes to S3
-accessor.openFile("s3://bucket/file.mcap");
-
-// Routes to Local
-accessor.openFile("/path/to/file.mcap");
-```
-
----
-
-### LocalFileAccessor.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/LocalFileAccessor.java`
-
-**Purpose:** Implementation of `FileAccessor` for local filesystem access. Handles file:// URIs and path normalization.
-
-**Key Responsibilities:**
-- Opens local files as InputStreams
-- Returns file sizes using `Files.size()`
-- Validates file existence and readability
-- Normalizes paths (removes file:// prefix)
-
-**Key Methods:**
-- `openFile(String path)` - Opens FileInputStream with validation
-- `getFileSize(String path)` - Returns file size in bytes
-- `exists(String path)` - Checks file existence
-- `normalizePath(String path)` (private) - Removes file:// prefix
-
-**Error Handling:**
-- Throws `McapException` for:
-  - File not found
-  - Not a regular file
-  - Access denied
-  - Invalid paths
-
-**Usage Pattern:**
-```java
-FileAccessor accessor = new LocalFileAccessor();
-
-// Supports multiple path formats
-InputStream is1 = accessor.openFile("/path/to/file.mcap");
-InputStream is2 = accessor.openFile("file:///path/to/file.mcap");
-InputStream is3 = accessor.openFile("file:/path/to/file.mcap");
-
-long size = accessor.getFileSize("/path/to/file.mcap");
-```
-
----
-
-### S3FileAccessor.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/S3FileAccessor.java`
-
-**Purpose:** Implementation of `FileAccessor` for S3-compatible storage (AWS S3, MinIO).
-
-**Key Responsibilities:**
-- Opens S3 objects as InputStreams using GetObject
-- Returns object sizes using HeadObject
-- Validates object existence using HeadObject
-- Parses S3 URIs to extract bucket and key
-
-**Key Methods:**
-- `openFile(String path)` - Returns ResponseInputStream from S3
-- `getFileSize(String path)` - Returns contentLength from HeadObject
-- `exists(String path)` - Returns true if HeadObject succeeds
-- `parseS3Uri(String uri)` - Extracts bucket and key from `s3://bucket/key`
-
-**S3 Client Configuration:**
-- Supports custom endpoints (for MinIO)
-- Supports path-style access (required for MinIO)
-- Supports static credentials or default credential chain
-
-**Error Handling:**
-- Throws `McapException` for:
-  - NoSuchKeyException (file not found)
-  - S3Exception (authentication, access denied)
-  - Invalid S3 URI format
-
-**Usage Pattern:**
-```java
-S3FileAccessorConfig config = S3FileAccessorConfig.fromConfig(catalogConfig).orElseThrow();
-S3FileAccessor accessor = new S3FileAccessor(config);
-
-InputStream stream = accessor.openFile("s3://my-bucket/path/to/file.mcap");
-long size = accessor.getFileSize("s3://my-bucket/path/to/file.mcap");
-boolean exists = accessor.exists("s3://my-bucket/path/to/file.mcap");
-```
-
----
-
-### S3FileAccessorConfig.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/S3FileAccessorConfig.java`
-
-**Purpose:** Configuration holder for S3 connection settings. Parsed from catalog properties.
-
-**Configuration Properties:**
-| Property | Description | Default |
-|----------|-------------|---------|
-| `mcap.s3.endpoint` | S3 endpoint URL | (required) |
-| `mcap.s3.region` | AWS region | us-east-1 |
-| `mcap.s3.access-key` | Access key ID | (optional) |
-| `mcap.s3.secret-key` | Secret access key | (optional) |
-| `mcap.s3.path-style-access` | Use path-style URLs | false |
-
-**Key Methods:**
-- `fromConfig(Map<String, String>)` - Creates config from catalog properties, returns empty Optional if endpoint not set
-- `hasCredentials()` - Returns true if explicit credentials are configured
-- Getters for all properties
-
-**Usage Pattern:**
-```java
-Map<String, String> catalogConfig = Map.of(
-    "mcap.s3.endpoint", "http://minio:9000",
-    "mcap.s3.access-key", "minioadmin",
-    "mcap.s3.secret-key", "minioadmin",
-    "mcap.s3.path-style-access", "true"
-);
-
-Optional<S3FileAccessorConfig> config = S3FileAccessorConfig.fromConfig(catalogConfig);
-```
+| PATH | `local.location` | Location |
+|------|------------------|----------|
+| `/data/x.mcap` | `/data` | `local:///x.mcap` |
+| `file:///data/x.mcap` | `/data` | `local:///x.mcap` |
+| `/etc/x.mcap` | `/data` | rejected: outside `local.location` |
+| `s3://bucket/x.mcap` | any | unchanged |
 
 ---
 
@@ -607,7 +385,6 @@ MapType metadataType = new MapType(VARCHAR, innerMapType, typeOperators);
 ```
 
 **Dependencies:**
-- Uses: `FileAccessor`
 - Creates: `McapMetadataFunctionHandle`
 
 **Usage Pattern:**
@@ -776,8 +553,8 @@ CompletableFuture<ConnectorSplitBatch> batch2 = source.getNextBatch(100);
 - Handles errors and converts to `McapException`
 
 **Key Fields:**
-- `session` (ConnectorSession) - Query session
-- `fileAccessor` (FileAccessor) - File I/O abstraction
+- `fileSystem` (TrinoFileSystem) - Filesystem for the querying user
+- `locationResolver` (McapLocationResolver) - Maps the path to a Trino `Location`
 - `path` (String) - File path to process
 - `outputTypes` (List<Type>) - Expected output column types
 - `finished` (boolean) - Tracks processing state
@@ -795,15 +572,16 @@ CompletableFuture<ConnectorSplitBatch> batch2 = source.getNextBatch(100);
 sequenceDiagram
     participant Trino
     participant Processor as McapMetadataFunctionProcessor
-    participant FileAccessor
+    participant Resolver as McapLocationResolver
+    participant FS as TrinoFileSystem
     participant Reader as McapReader
     participant Metadata as McapMetadata
     
     Trino->>Processor: process()
-    Processor->>FileAccessor: getFileSize(path)
-    FileAccessor-->>Processor: size
-    Processor->>FileAccessor: openFile(path)
-    FileAccessor-->>Processor: InputStream
+    Processor->>Resolver: resolve(path)
+    Resolver-->>Processor: Location
+    Processor->>FS: newInputFile(location)
+    FS-->>Processor: TrinoInputFile (length, stream)
     Processor->>Reader: new McapReader(stream, size)
     Processor->>Reader: readMetadata(path)
     Reader-->>Processor: McapMetadata
@@ -856,7 +634,7 @@ The processor builds a Trino Page with 7 columns:
 ```
 
 **Dependencies:**
-- Uses: `FileAccessor`, `McapReader`, `McapMetadata`, `Channel`
+- Uses: `TrinoFileSystem`, `McapLocationResolver`, `McapReader`, `McapMetadata`, `Channel`
 - Creates: Trino `Page`, `BlockBuilder` implementations
 
 ---
@@ -989,7 +767,7 @@ flowchart TD
     BuildResult --> Return[Return McapMetadata]
     Return --> End[End]
     
-    ReadRecord -->|EOF| BuildResult
+    ReadRecord -->|EOF before footer| Truncated[Throw McapException]
 ```
 
 **Inner Classes:**
@@ -997,15 +775,15 @@ flowchart TD
 - `Schema` - Temporary schema storage (id, name, encoding, data)
 
 **Dependencies:**
-- Uses: `FileAccessor` (indirectly via InputStream)
+- Uses: an `InputStream` and the file size, supplied by the caller
 - Creates: `McapMetadata`, `Channel`
 - Throws: `McapException` on parsing errors
 
 **Usage Pattern:**
 ```java
-FileAccessor accessor = new LocalFileAccessor();
-long fileSize = accessor.getFileSize(path);
-InputStream inputStream = accessor.openFile(path);
+TrinoInputFile inputFile = fileSystem.newInputFile(location);
+long fileSize = inputFile.length();
+InputStream inputStream = inputFile.newStream();
 
 McapReader reader = new McapReader(inputStream, fileSize);
 McapMetadata metadata = reader.readMetadata(path);
@@ -1028,7 +806,7 @@ graph LR
     
     subgraph "Layer 2: Factory"
         McapConnectorFactory
-        LocalFileAccessor
+        FileSystemModule
     end
     
     subgraph "Layer 3: Connector Core"
@@ -1046,7 +824,8 @@ graph LR
     
     subgraph "Layer 5: Data Processing"
         McapReader
-        FileAccessor
+        McapLocationResolver
+        TrinoFileSystem
     end
     
     subgraph "Layer 6: Data Model"
@@ -1057,7 +836,8 @@ graph LR
     
     McapPlugin --> McapConnectorFactory
     McapConnectorFactory --> McapConnector
-    McapConnectorFactory --> LocalFileAccessor
+    McapConnectorFactory --> FileSystemModule
+    FileSystemModule --> TrinoFileSystem
     
     McapConnector --> McapTransactionHandle
     McapConnector --> McapMetadataFunction
@@ -1065,21 +845,19 @@ graph LR
     McapConnector --> McapMetadataFunctionProcessor
     
     McapMetadataFunction --> McapMetadataFunctionHandle
-    McapMetadataFunction --> FileAccessor
     
     McapMetadataFunctionSplitSource --> McapMetadataFunctionSplit
     
-    McapMetadataFunctionProcessor --> FileAccessor
+    McapMetadataFunctionProcessor --> McapLocationResolver
+    McapMetadataFunctionProcessor --> TrinoFileSystem
     McapMetadataFunctionProcessor --> McapReader
     McapMetadataFunctionProcessor --> McapMetadata
     
-    McapReader --> FileAccessor
     McapReader --> McapMetadata
     McapReader --> Channel
     McapReader --> McapException
     
-    LocalFileAccessor -.implements.-> FileAccessor
-    LocalFileAccessor --> McapException
+    McapLocationResolver --> McapException
     
     McapMetadata --> Channel
 ```
@@ -1095,7 +873,7 @@ sequenceDiagram
     participant SplitSource as McapMetadataFunctionSplitSource
     participant Processor as McapMetadataFunctionProcessor
     participant Reader as McapReader
-    participant File as Local Filesystem
+    participant File as TrinoFileSystem
     
     User->>Trino: SELECT * FROM TABLE(mcap_metadata(PATH => '/file.mcap'))
     
@@ -1118,14 +896,12 @@ sequenceDiagram
     
     Note over Trino,Processor: Execution Phase
     Trino->>Connector: getTableFunctionSplitProcessor(session, handle, split, outputTypes)
-    Connector->>Processor: new McapMetadataFunctionProcessor(session, fileAccessor, path, outputTypes)
+    Connector->>Processor: new McapMetadataFunctionProcessor(fileSystem, locationResolver, path)
     Connector-->>Trino: Processor
     
     Trino->>Processor: process()
-    Processor->>File: getFileSize(path)
-    File-->>Processor: size
-    Processor->>File: openFile(path)
-    File-->>Processor: InputStream
+    Processor->>File: newInputFile(location)
+    File-->>Processor: TrinoInputFile (length, stream)
     Processor->>Reader: new McapReader(stream, size)
     Processor->>Reader: readMetadata(path)
     
@@ -1197,7 +973,7 @@ flowchart TD
 The Trino MCAP connector follows a clean layered architecture:
 
 1. **Entry Point Layer** - Plugin registration with Trino
-2. **Factory Layer** - Connector and accessor instantiation
+2. **Factory Layer** - Connector instantiation and dependency injection
 3. **Connector Core** - Transaction handling, function registration
 4. **Execution Layer** - Table function implementation (analyze → split → process)
 5. **Data Processing Layer** - Binary parsing and file I/O
@@ -1206,22 +982,19 @@ The Trino MCAP connector follows a clean layered architecture:
 **Key Design Patterns:**
 
 - **Factory Pattern** - `McapConnectorFactory` creates connector instances
-- **Strategy Pattern** - `FileAccessor` interface enables multiple storage backends
+- **Strategy Pattern** - `TrinoFileSystem` enables multiple storage backends
 - **Immutable Data** - All data model classes are immutable
 - **Builder Pattern** - Trino's BlockBuilder API for constructing complex types
 - **State Machine** - Split source and processor track processing state
 
 **Extension Points:**
 
-1. Add `S3FileAccessor` implements `FileAccessor` for S3 support
-2. Add `MinioFileAccessor` implements `FileAccessor` for MinIO support
-3. Add message deserialization functions (future enhancement)
-4. Add filtering/projection pushdown (future enhancement)
-5. Add split parallelization for large files (future enhancement)
+1. Add message deserialization functions (future enhancement)
+2. Add filtering/projection pushdown (future enhancement)
+3. Add split parallelization for large files (future enhancement)
 
 **Testing Strategy:**
 
 - Unit tests for `McapReader` with generated test files
-- Unit tests for `LocalFileAccessor` with file operations
-- Integration tests using Trino's `DistributedQueryRunner` (planned)
-- End-to-end SQL query tests (planned)
+- Unit tests for `McapLocationResolver` path handling
+- Integration tests against a real Trino server, reading local files and S3 (S3Mock), with Testcontainers

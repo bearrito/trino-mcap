@@ -27,16 +27,18 @@ services:
       - "8080:8080"
     volumes:
       # Mount the connector plugin
-      - ./target/trino-mcap-1.0-SNAPSHOT.jar:/usr/lib/trino/plugin/mcap/trino-mcap-1.0-SNAPSHOT.jar
+      - ./target/trino-mcap-plugin:/usr/lib/trino/plugin/mcap
       # Mount catalog configuration
       - ./examples/config/mcap.properties:/etc/trino/catalog/mcap.properties
       # Mount your MCAP data files
-      - ./examples/data:/data:ro
+      - ./examples/data:/data/mcap:ro
 ```
 
 Create `examples/config/mcap.properties`:
 ```properties
 connector.name=mcap
+fs.native-local.enabled=true
+local.location=/data/mcap
 ```
 
 Start Trino:
@@ -48,15 +50,15 @@ docker-compose up -d
 
 ```bash
 # Build the connector
-mvn clean package -DskipTests
+make clean package
 
 # Run Trino with mounted connector
 docker run -d \
   --name trino-mcap \
   -p 8080:8080 \
-  -v $(pwd)/target/trino-mcap-1.0-SNAPSHOT.jar:/usr/lib/trino/plugin/mcap/trino-mcap-1.0-SNAPSHOT.jar \
+  -v $(pwd)/target/trino-mcap-plugin:/usr/lib/trino/plugin/mcap \
   -v $(pwd)/examples/config/mcap.properties:/etc/trino/catalog/mcap.properties \
-  -v $(pwd)/examples/data:/data:ro \
+  -v $(pwd)/examples/data:/data/mcap:ro \
   trinodb/trino:479
 ```
 
@@ -191,16 +193,16 @@ FROM TABLE(system.mcap_metadata(PATH => '<file_path>'))
 The connector supports various path formats:
 
 ```sql
--- Local absolute path
-PATH => '/absolute/path/to/file.mcap'
+-- Local absolute path (must be under local.location)
+PATH => '/data/mcap/file.mcap'
 
--- Local file:// URI
-PATH => 'file:///absolute/path/to/file.mcap'
+-- Local file:// URI (same file)
+PATH => 'file:///data/mcap/file.mcap'
 
--- Relative paths (relative to Trino's working directory)
-PATH => 'data/file.mcap'
+-- Relative to local.location (same file)
+PATH => 'local:///file.mcap'
 
--- Future: S3 (not yet implemented)
+-- S3 (needs fs.native-s3.enabled=true, see the main README)
 PATH => 's3://bucket-name/path/to/file.mcap'
 ```
 
@@ -209,18 +211,18 @@ PATH => 's3://bucket-name/path/to/file.mcap'
 ```sql
 -- Extract channels as separate rows
 SELECT c.*
-FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
 CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name);
 
 -- Filter specific channels
 SELECT c.topic, c.schema_name
-FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
 CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name)
 WHERE c.topic LIKE '/camera/%';
 
 -- Count channels
 SELECT array_length(channels) AS channel_count
-FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'));
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'));
 ```
 
 ### Working with Nested Maps (Metadata)
@@ -228,14 +230,14 @@ FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'));
 ```sql
 -- Extract all metadata records
 SELECT m_key, m_value
-FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
 CROSS JOIN UNNEST(metadata) AS m(m_key, m_value);
 
 -- Access specific nested values
 SELECT 
     element_at(m_value, 'robot_id') AS robot_id,
     element_at(m_value, 'location') AS location
-FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
 CROSS JOIN UNNEST(metadata) AS m(m_key, m_value)
 WHERE m_key = 'robot_info';
 
@@ -245,7 +247,7 @@ SELECT
          THEN 'yes' 
          ELSE 'no' 
     END AS has_robot_info
-FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'));
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'));
 ```
 
 ### Querying Multiple Files
@@ -253,10 +255,10 @@ FROM TABLE(system.mcap_metadata(PATH => '/data/file.mcap'));
 ```sql
 -- Combine results from multiple files
 SELECT file_path, message_count
-FROM TABLE(system.mcap_metadata(PATH => '/data/file1.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file1.mcap'))
 UNION ALL
 SELECT file_path, message_count
-FROM TABLE(system.mcap_metadata(PATH => '/data/file2.mcap'));
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file2.mcap'));
 
 -- Future: Use glob patterns (not yet implemented)
 -- SELECT * FROM mcap_files('/data/*.mcap');
@@ -313,12 +315,12 @@ docker logs trino-mcap | grep -i mcap
 ### File Not Found Errors
 
 - Ensure MCAP files are in the mounted volume
-- Use absolute paths or paths relative to the container
+- Use absolute paths as seen inside the container, under `local.location`
 - Check file permissions (files must be readable)
 
 ```bash
 # Verify file is accessible from container
-docker exec trino-mcap ls -l /data/
+docker exec trino-mcap ls -l /data/mcap/
 ```
 
 ### Query Fails with Type Errors
@@ -341,13 +343,11 @@ After running these examples:
 
 - **No message deserialization**: This connector reads metadata only, not message contents
 - **Single file per query**: Each table function call processes one file
-- **Local files only**: S3/MinIO support planned for future release
 - **No filtering pushdown**: WHERE clauses are evaluated after reading metadata
 
 ## Future Enhancements
 
 - Message deserialization and querying
-- S3 and MinIO support
 - Glob pattern support for multiple files
 - Partition pruning and filtering optimizations
 - Schema registry integration

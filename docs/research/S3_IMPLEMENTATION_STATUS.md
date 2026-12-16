@@ -1,5 +1,10 @@
 # S3/MinIO Implementation Status
 
+> **Superseded (2026-12-14).** The custom `FileAccessor` code described here was replaced by Trino's
+> filesystem layer. The Phase 2 conclusion below, that `TrinoFileSystem` isn't available in Trino 479,
+> was wrong: it's in the separate `trino-filesystem` and `trino-filesystem-manager` artifacts, not in
+> `trino-spi`. See the File Access Layer section of `ARCHITECTURE.md` for the current design.
+
 **Last Updated**: 2026-01-07  
 **Status**: ✅ **PHASE 1 COMPLETE** - Guice integration implemented, awaiting integration test validation
 
