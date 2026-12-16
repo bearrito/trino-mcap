@@ -109,6 +109,14 @@ class TrackingInputFile
             }
 
             @Override
+            public long skip(long count)
+                    throws IOException
+            {
+                // Skipped bytes are not counted as read
+                return stream.skip(count);
+            }
+
+            @Override
             public void close()
                     throws IOException
             {

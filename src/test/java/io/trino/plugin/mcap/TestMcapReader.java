@@ -296,6 +296,63 @@ class TestMcapReader
     }
 
     @Test
+    void testLargeSummaryWithoutOffsetsIsStreamed()
+            throws Exception
+    {
+        // Without summary offsets the summary includes a 2 MiB chunk index, which is skipped
+        byte[] file = new McapFileBuilder()
+                .dataEnd()
+                .startSummary()
+                .channel(1, 0, "/t")
+                .statistics(3, 1, 2, 1, 0)
+                .record(0x08, new byte[2 * 1024 * 1024])
+                .build();
+        TrackingInputFile tracking = new TrackingInputFile(inputFile(file));
+
+        McapMetadata metadata = new McapReader(tracking, "x.mcap").readMetadata();
+
+        assertThat(metadata.getChannels()).extracting(Channel::getTopic).containsExactly("/t");
+        assertThat(metadata.getMessageCount()).hasValue(3);
+        assertThat(tracking.streamsOpened).hasValue(1);
+        assertThat(tracking.bytesRead.get()).isLessThan(64 * 1024);
+    }
+
+    @Test
+    void testRetainedSizeBudget()
+    {
+        byte[] file = new McapFileBuilder()
+                .metadata("a", Map.of("k", "x".repeat(600)))
+                .metadata("b", Map.of("k", "x".repeat(600)))
+                .build();
+
+        assertThatThrownBy(() -> new McapReader(inputFile(file), "x.mcap", 1000).readMetadata())
+                .isInstanceOfSatisfying(McapException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(MCAP_UNSUPPORTED_FILE.toErrorCode()))
+                .hasMessageContaining("larger than the 1000 byte limit");
+    }
+
+    @Test
+    void testRetainedSizeIsNotDoubleCountedByFallbackScan()
+            throws Exception
+    {
+        // The channel is both in the summary and the data section; the metadata needs a scan
+        String topic = "/" + "t".repeat(600);
+        byte[] file = new McapFileBuilder()
+                .channel(1, 0, topic)
+                .metadata("m", Map.of())
+                .dataEnd()
+                .startSummary()
+                .channel(1, 0, topic)
+                .statistics(0, 0, 0, 1, 1)
+                .build();
+
+        McapMetadata metadata = new McapReader(inputFile(file), "x.mcap", 1000).readMetadata();
+
+        assertThat(metadata.getChannels()).hasSize(1);
+        assertThat(metadata.getMetadata()).containsOnlyKeys("m");
+    }
+
+    @Test
     void testMetadataIndexOutsideDataSection()
     {
         McapFileBuilder builder = new McapFileBuilder().dataEnd().startSummary();

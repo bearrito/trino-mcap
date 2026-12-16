@@ -2,6 +2,7 @@ package io.trino.plugin.mcap;
 
 import io.trino.filesystem.TrinoInput;
 import io.trino.filesystem.TrinoInputFile;
+import io.trino.filesystem.TrinoInputStream;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,6 +49,13 @@ public class McapReader
     // no legitimate file comes close for the records this reader needs
     static final int MAX_RECORD_BYTES = 64 * 1024 * 1024;
 
+    // Default budget for the channel and metadata text kept for one file (approximate, in
+    // characters), so a file of many large records cannot exhaust the worker's memory
+    static final long DEFAULT_MAX_RETAINED_BYTES = 64 * 1024 * 1024;
+
+    // A summary without summary offsets is read in one request up to this size, else streamed
+    private static final int MAX_SINGLE_READ_SUMMARY = 1024 * 1024;
+
     private static final byte OP_FOOTER = 0x02;
     private static final byte OP_SCHEMA = 0x03;
     private static final byte OP_CHANNEL = 0x04;
@@ -57,6 +65,8 @@ public class McapReader
     private static final byte OP_METADATA_INDEX = 0x0D;
     private static final byte OP_SUMMARY_OFFSET = 0x0E;
 
+    // Data section records this reader uses
+    private static final Set<Byte> DATA_RECORDS = Set.of(OP_SCHEMA, OP_CHANNEL, OP_METADATA, OP_STATISTICS);
     // Summary groups holding the records this reader uses
     private static final Set<Byte> WANTED_GROUPS = Set.of(OP_SCHEMA, OP_CHANNEL, OP_STATISTICS, OP_METADATA_INDEX);
 
@@ -70,11 +80,20 @@ public class McapReader
     private final List<SummaryOffset> summaryOffsets = new ArrayList<>();
     private Statistics statistics;
     private long fileSize;
+    private final long maxRetainedBytes;
+    private long channelBytes;
+    private long metadataBytes;
 
     public McapReader(TrinoInputFile inputFile, String filePath)
     {
+        this(inputFile, filePath, DEFAULT_MAX_RETAINED_BYTES);
+    }
+
+    McapReader(TrinoInputFile inputFile, String filePath, long maxRetainedBytes)
+    {
         this.inputFile = requireNonNull(inputFile, "inputFile is null");
         this.filePath = requireNonNull(filePath, "filePath is null");
+        this.maxRetainedBytes = maxRetainedBytes;
     }
 
     public McapMetadata readMetadata()
@@ -104,7 +123,7 @@ public class McapReader
             long summaryOffsetStart = tail.getLong();
 
             if (summaryStart == 0) {
-                if (scanDataSection(footerStart)) {
+                if (scan(MAGIC.length, footerStart, DATA_RECORDS)) {
                     // Channel and schema records are then only inside the chunks, which are
                     // compressed and not read, so returning no channels would be silently wrong
                     throw unsupported("it has chunks but no summary section, so its channels cannot be read without decompressing every chunk");
@@ -116,7 +135,8 @@ public class McapReader
             readIndexedMetadata(input, summaryStart);
             if (summaryIsIncomplete()) {
                 metadata.clear();
-                boolean sawChunk = scanDataSection(summaryStart);
+                metadataBytes = 0;
+                boolean sawChunk = scan(MAGIC.length, summaryStart, DATA_RECORDS);
                 boolean channelsMissing = statistics == null ? channels.isEmpty() : channels.size() < statistics.channelCount();
                 if (sawChunk && channelsMissing) {
                     throw unsupported("its summary does not list all channels"
@@ -135,7 +155,14 @@ public class McapReader
             throw corrupt("footer summary_start " + summaryStart + " is outside the file");
         }
         if (summaryOffsetStart == 0) {
-            parseRecords(read(input, summaryStart, footerStart - summaryStart), summaryStart);
+            // Without offsets the summary also holds the chunk and message indexes, which can be
+            // large: stream it then, keeping only the records this reader uses
+            if (footerStart - summaryStart <= MAX_SINGLE_READ_SUMMARY) {
+                parseRecords(read(input, summaryStart, footerStart - summaryStart), summaryStart);
+            }
+            else {
+                scan(summaryStart, footerStart, WANTED_GROUPS);
+            }
             return;
         }
         if (summaryOffsetStart < summaryStart || summaryOffsetStart > footerStart) {
@@ -200,16 +227,16 @@ public class McapReader
     }
 
     /**
-     * Reads the records between the opening magic and {@code end} sequentially, skipping
-     * those it does not parse. Returns whether it saw a chunk.
+     * Reads the records between {@code start} and {@code end} sequentially, buffering only
+     * those with the given opcodes and skipping the rest. Returns whether it saw a chunk.
      */
-    private boolean scanDataSection(long end)
+    private boolean scan(long start, long end, Set<Byte> parsedOpcodes)
             throws IOException
     {
         boolean sawChunk = false;
-        try (InputStream stream = inputFile.newStream()) {
-            stream.skipNBytes(MAGIC.length);
-            long position = MAGIC.length;
+        try (TrinoInputStream stream = inputFile.newStream()) {
+            stream.seek(start);
+            long position = start;
             while (position < end) {
                 long recordStart = position;
                 if (end - recordStart < RECORD_HEADER_LENGTH) {
@@ -234,7 +261,7 @@ public class McapReader
                 if (opcode == OP_CHUNK) {
                     sawChunk = true;
                 }
-                if (opcode == OP_SCHEMA || opcode == OP_CHANNEL || opcode == OP_METADATA || opcode == OP_STATISTICS) {
+                if (parsedOpcodes.contains(opcode)) {
                     checkReadSize(length, recordStart);
                     parseRecord(opcode, littleEndian(readExactly(stream, (int) length, "record body")), recordStart);
                 }
@@ -305,7 +332,9 @@ public class McapReader
         String name = fields.string("name");
         fields.string("encoding");
         fields.skip(fields.length("data"));
-        schemaNames.put(id, name);
+        String previous = schemaNames.put(id, name);
+        channelBytes += name.length() - (previous == null ? 0 : previous.length());
+        checkRetained();
     }
 
     private void parseChannel(Fields fields)
@@ -315,7 +344,10 @@ public class McapReader
         String topic = fields.string("topic");
         String messageEncoding = fields.string("message_encoding");
         Map<String, String> channelMetadata = fields.map("metadata");
-        channels.put(id, new ChannelRecord(id, schemaId, topic, messageEncoding, channelMetadata));
+        ChannelRecord channel = new ChannelRecord(id, schemaId, topic, messageEncoding, channelMetadata);
+        ChannelRecord previous = channels.put(id, channel);
+        channelBytes += channel.size() - (previous == null ? 0 : previous.size());
+        checkRetained();
     }
 
     private void parseMetadata(Fields fields)
@@ -324,6 +356,8 @@ public class McapReader
         Map<String, String> values = fields.map("metadata");
         // Names need not be unique: merge rather than let a later record hide an earlier one
         metadata.computeIfAbsent(name, _ -> new LinkedHashMap<>()).putAll(values);
+        metadataBytes += name.length() + size(values);
+        checkRetained();
     }
 
     private void parseStatistics(Fields fields)
@@ -405,6 +439,22 @@ public class McapReader
     private static ByteBuffer littleEndian(ByteBuffer buffer)
     {
         return buffer.order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private void checkRetained()
+    {
+        if (channelBytes + metadataBytes > maxRetainedBytes) {
+            throw unsupported("its channels and metadata are larger than the " + maxRetainedBytes + " byte limit");
+        }
+    }
+
+    private static long size(Map<String, String> map)
+    {
+        long size = 0;
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            size += entry.getKey().length() + entry.getValue().length();
+        }
+        return size;
     }
 
     private McapException unsupported(String detail)
@@ -515,7 +565,13 @@ public class McapReader
         }
     }
 
-    private record ChannelRecord(int id, int schemaId, String topic, String messageEncoding, Map<String, String> metadata) {}
+    private record ChannelRecord(int id, int schemaId, String topic, String messageEncoding, Map<String, String> metadata)
+    {
+        long size()
+        {
+            return topic.length() + messageEncoding.length() + McapReader.size(metadata);
+        }
+    }
 
     private record MetadataIndex(long offset, long length, String name) {}
 
