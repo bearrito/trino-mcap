@@ -104,10 +104,13 @@ class TestMcapMetadataFunction {
         assertThat(fields.get(4).getType()).hasValue(BIGINT);
 
         assertThat(fields.get(5).getName()).hasValue("channels");
-        // channels is ArrayType - just verify it's present
+        assertThat(fields.get(5).getType().orElseThrow().getDisplayName()).isEqualTo(
+            "array(row(channel_id bigint, topic varchar, message_encoding varchar, schema_id bigint, " +
+                "schema_name varchar, metadata map(varchar, varchar)))");
 
         assertThat(fields.get(6).getName()).hasValue("metadata");
-        // metadata is MapType - just verify it's present
+        assertThat(fields.get(6).getType().orElseThrow().getDisplayName())
+            .isEqualTo("map(varchar, map(varchar, varchar))");
     }
 
     @Test

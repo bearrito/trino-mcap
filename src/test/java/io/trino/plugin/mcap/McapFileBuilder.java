@@ -53,7 +53,12 @@ final class McapFileBuilder
 
     McapFileBuilder channel(int id, int schemaId, String topic)
     {
-        return record(0x04, new Body().uint16(id).uint16(schemaId).string(topic).string("json").map(Map.of()));
+        return channel(id, schemaId, topic, Map.of());
+    }
+
+    McapFileBuilder channel(int id, int schemaId, String topic, Map<String, String> metadata)
+    {
+        return record(0x04, new Body().uint16(id).uint16(schemaId).string(topic).string("json").map(metadata));
     }
 
     McapFileBuilder metadata(String name, Map<String, String> values)

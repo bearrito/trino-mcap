@@ -13,6 +13,8 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -47,6 +49,23 @@ class TestMcapMetadataFunctionProcessor
             assertThat(page.getBlock(column).isNull(0)).as("column %s", column).isTrue();
         }
         assertThat(page.getBlock(1).isNull(0)).isFalse();
+    }
+
+    @Test
+    void testChannelMetadataIsReturned(@TempDir Path tempDir)
+            throws IOException
+    {
+        Files.write(tempDir.resolve("channel.mcap"), new McapFileBuilder()
+                .schema(1, "pkg/Type")
+                .channel(3, 1, "/camera", Map.of("frame_id", "base_link"))
+                .build());
+        McapLocationResolver resolver = new McapLocationResolver(Optional.of(new LocalFileSystemConfig().setLocation(tempDir)));
+        var processor = new McapMetadataFunctionProcessor(new LocalFileSystem(tempDir), resolver, tempDir + "/channel.mcap");
+
+        Page page = ((Processed) processor.process()).getResult();
+
+        Object channels = McapMetadataFunction.COLUMN_TYPES.get(5).getObjectValue(page.getBlock(5), 0);
+        assertThat(channels).isEqualTo(List.of(List.of(3L, "/camera", "json", 1L, "pkg/Type", Map.of("frame_id", "base_link"))));
     }
 
     @Test

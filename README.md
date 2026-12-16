@@ -158,6 +158,7 @@ Each channel in the `channels` array contains:
 - `message_encoding`: Encoding format, e.g., "cdr", "json" (VARCHAR)
 - `schema_id`: Schema identifier (BIGINT)
 - `schema_name`: Schema/message type name (VARCHAR)
+- `metadata`: The channel's own key/value metadata (MAP(VARCHAR, VARCHAR))
 
 ### Example Queries
 
@@ -170,7 +171,7 @@ SELECT
     c.schema_name,
     c.message_encoding
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/robot_log.mcap'))
-CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name);
+CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name, channel_metadata);
 ```
 
 #### Get file statistics

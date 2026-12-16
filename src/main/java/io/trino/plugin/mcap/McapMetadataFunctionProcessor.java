@@ -128,6 +128,7 @@ public class McapMetadataFunctionProcessor
                     VARCHAR.writeSlice(fieldBuilders.get(2), Slices.utf8Slice(channel.messageEncoding()));
                     BIGINT.writeLong(fieldBuilders.get(3), channel.schemaId());
                     VARCHAR.writeSlice(fieldBuilders.get(4), Slices.utf8Slice(channel.schemaName()));
+                    writeStringMap(fieldBuilders.get(5), channel.metadata());
                 });
             }
         });
@@ -137,12 +138,16 @@ public class McapMetadataFunctionProcessor
         ((MapBlockBuilder) mapBuilder).buildEntry((keyBuilder, valueBuilder) -> {
             for (Map.Entry<String, Map<String, String>> metadataRecord : metadata.entrySet()) {
                 VARCHAR.writeSlice(keyBuilder, Slices.utf8Slice(metadataRecord.getKey()));
-                ((MapBlockBuilder) valueBuilder).buildEntry((innerKeyBuilder, innerValueBuilder) -> {
-                    for (Map.Entry<String, String> entry : metadataRecord.getValue().entrySet()) {
-                        VARCHAR.writeSlice(innerKeyBuilder, Slices.utf8Slice(entry.getKey()));
-                        VARCHAR.writeSlice(innerValueBuilder, Slices.utf8Slice(entry.getValue()));
-                    }
-                });
+                writeStringMap(valueBuilder, metadataRecord.getValue());
+            }
+        });
+    }
+
+    private static void writeStringMap(BlockBuilder mapBuilder, Map<String, String> map) {
+        ((MapBlockBuilder) mapBuilder).buildEntry((keyBuilder, valueBuilder) -> {
+            for (Map.Entry<String, String> entry : map.entrySet()) {
+                VARCHAR.writeSlice(keyBuilder, Slices.utf8Slice(entry.getKey()));
+                VARCHAR.writeSlice(valueBuilder, Slices.utf8Slice(entry.getValue()));
             }
         });
     }

@@ -39,7 +39,7 @@ All classes are in `io.trino.plugin.mcap`:
    that it has finished.
 
 The output columns are `file_path`, `file_size_bytes`, `message_count`, `start_time_ns`,
-`end_time_ns`, `channels ARRAY(ROW(channel_id, topic, message_encoding, schema_id, schema_name))`
+`end_time_ns`, `channels ARRAY(ROW(channel_id, topic, message_encoding, schema_id, schema_name, metadata MAP(VARCHAR, VARCHAR)))`
 and `metadata MAP(VARCHAR, MAP(VARCHAR, VARCHAR))`. `McapMetadataFunction` defines them once, as
 static constants, and the processor builds its blocks from the same list.
 

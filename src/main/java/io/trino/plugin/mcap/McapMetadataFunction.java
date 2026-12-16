@@ -33,22 +33,21 @@ public class McapMetadataFunction extends AbstractConnectorTableFunction {
 
     private static final TypeOperators TYPE_OPERATORS = new TypeOperators();
 
+    private static final MapType STRING_MAP_TYPE = new MapType(VARCHAR, VARCHAR, TYPE_OPERATORS);
+
     private static final RowType CHANNEL_TYPE = RowType.from(
         ImmutableList.of(
             new RowType.Field(Optional.of("channel_id"), BIGINT),
             new RowType.Field(Optional.of("topic"), VARCHAR),
             new RowType.Field(Optional.of("message_encoding"), VARCHAR),
             new RowType.Field(Optional.of("schema_id"), BIGINT),
-            new RowType.Field(Optional.of("schema_name"), VARCHAR)
+            new RowType.Field(Optional.of("schema_name"), VARCHAR),
+            new RowType.Field(Optional.of("metadata"), STRING_MAP_TYPE)
         )
     );
 
     // Metadata record name -> its key/value pairs
-    private static final MapType METADATA_TYPE = new MapType(
-        VARCHAR,
-        new MapType(VARCHAR, VARCHAR, TYPE_OPERATORS),
-        TYPE_OPERATORS
-    );
+    private static final MapType METADATA_TYPE = new MapType(VARCHAR, STRING_MAP_TYPE, TYPE_OPERATORS);
 
     private static final Descriptor RETURNED_TYPE = new Descriptor(
         ImmutableList.of(

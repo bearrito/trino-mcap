@@ -212,12 +212,12 @@ PATH => 's3://bucket-name/path/to/file.mcap'
 -- Extract channels as separate rows
 SELECT c.*
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
-CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name);
+CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name, channel_metadata);
 
 -- Filter specific channels
 SELECT c.topic, c.schema_name
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
-CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name)
+CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name, channel_metadata)
 WHERE c.topic LIKE '/camera/%';
 
 -- Count channels
@@ -282,9 +282,10 @@ Each element in the `channels` array has this structure:
 |-------|------|-------------|
 | `channel_id` | BIGINT | Unique channel identifier |
 | `topic` | VARCHAR | Topic name (e.g., "/camera/image") |
-| `message_encoding` | VARCHAR | Encoding format (e.g., "ros2", "cdr") |
+| `message_encoding` | VARCHAR | Encoding format (e.g., "cdr", "json") |
 | `schema_id` | BIGINT | Reference to schema definition |
 | `schema_name` | VARCHAR | Schema/message type name |
+| `metadata` | MAP(VARCHAR, VARCHAR) | The channel's own key/value metadata |
 
 ## Troubleshooting
 
