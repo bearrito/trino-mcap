@@ -221,6 +221,81 @@ class TestMcapReader
     }
 
     @Test
+    void testRepeatedMetadataIndexIsReadOnce()
+            throws Exception
+    {
+        // 200 index entries for the same 64 KiB record used to read it 200 times
+        McapFileBuilder builder = new McapFileBuilder();
+        long metadataOffset = builder.position();
+        builder.metadata("m", Map.of("k", "v".repeat(64 * 1024)));
+        long metadataLength = builder.position() - metadataOffset;
+        builder.dataEnd().startSummary().statistics(0, 0, 0, 0, 1);
+        for (int i = 0; i < 200; i++) {
+            builder.metadataIndex(metadataOffset, metadataLength, "m");
+        }
+        TrackingInputFile file = new TrackingInputFile(inputFile(builder.build()));
+
+        new McapReader(file, "x.mcap").readMetadata();
+
+        assertThat(file.bytesRead.get()).isLessThan(2 * metadataLength);
+    }
+
+    @Test
+    void testRepeatedSummaryGroupDoesNotHideMissingMetadata()
+            throws Exception
+    {
+        // Statistics say 2 metadata records; only "a" is indexed, but its group is listed twice
+        McapFileBuilder builder = new McapFileBuilder();
+        long aOffset = builder.position();
+        builder.metadata("a", Map.of("k", "1"));
+        long aLength = builder.position() - aOffset;
+        builder.metadata("b", Map.of("k", "2")).dataEnd().startSummary();
+        long statisticsStart = builder.position();
+        builder.statistics(0, 0, 0, 0, 2);
+        long indexStart = builder.position();
+        builder.metadataIndex(aOffset, aLength, "a");
+        long indexLength = builder.position() - indexStart;
+        builder.startSummaryOffsets()
+                .summaryOffset(0x0B, statisticsStart, indexStart - statisticsStart)
+                .summaryOffset(0x0D, indexStart, indexLength)
+                .summaryOffset(0x0D, indexStart, indexLength);
+
+        McapMetadata metadata = new McapReader(inputFile(builder.build()), "x.mcap").readMetadata();
+
+        assertThat(metadata.getMetadata()).containsOnlyKeys("a", "b");
+    }
+
+    @Test
+    void testOverlappingSummaryGroups()
+    {
+        McapFileBuilder builder = new McapFileBuilder().dataEnd().startSummary();
+        long channelStart = builder.position();
+        builder.channel(1, 0, "/t");
+        long channelLength = builder.position() - channelStart;
+        builder.startSummaryOffsets()
+                .summaryOffset(0x04, channelStart, channelLength)
+                .summaryOffset(0x03, channelStart, channelLength);
+
+        assertThatThrownBy(() -> new McapReader(inputFile(builder.build()), "x.mcap").readMetadata())
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("overlaps another group");
+    }
+
+    @Test
+    void testMetadataIndexSpanningTwoRecords()
+    {
+        McapFileBuilder builder = new McapFileBuilder();
+        long aOffset = builder.position();
+        builder.metadata("a", Map.of()).metadata("hidden", Map.of("x", "y"));
+        long bothLength = builder.position() - aOffset;
+        builder.dataEnd().startSummary().metadataIndex(aOffset, bothLength, "a");
+
+        assertThatThrownBy(() -> new McapReader(inputFile(builder.build()), "x.mcap").readMetadata())
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("metadata index for 'a' has length " + bothLength);
+    }
+
+    @Test
     void testMetadataIndexOutsideDataSection()
     {
         McapFileBuilder builder = new McapFileBuilder().dataEnd().startSummary();

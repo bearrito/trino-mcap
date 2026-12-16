@@ -11,6 +11,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,7 +65,8 @@ public class McapReader
     private final Map<Integer, String> schemaNames = new TreeMap<>();
     private final Map<Integer, ChannelRecord> channels = new TreeMap<>();
     private final Map<String, Map<String, String>> metadata = new LinkedHashMap<>();
-    private final List<MetadataIndex> metadataIndexes = new ArrayList<>();
+    // Keyed by offset: an index record repeated in the file must not be read or counted twice
+    private final Map<Long, MetadataIndex> metadataIndexes = new LinkedHashMap<>();
     private final List<SummaryOffset> summaryOffsets = new ArrayList<>();
     private Statistics statistics;
     private long fileSize;
@@ -143,13 +145,21 @@ public class McapReader
         // Summary offsets say where each group of summary records is, so the chunk and
         // attachment indexes (the bulk of a large file's summary) are never read
         parseRecords(read(input, summaryOffsetStart, footerStart - summaryOffsetStart), summaryOffsetStart);
-        for (SummaryOffset group : summaryOffsets) {
-            if (!WANTED_GROUPS.contains(group.opcode())) {
-                continue;
-            }
+        List<SummaryOffset> groups = summaryOffsets.stream()
+                .filter(group -> WANTED_GROUPS.contains(group.opcode()))
+                .distinct()
+                .sorted(Comparator.comparingLong(SummaryOffset::start))
+                .toList();
+        long previousEnd = summaryStart;
+        for (SummaryOffset group : groups) {
             if (group.start() < summaryStart || group.length() < 0 || group.length() > summaryOffsetStart - group.start()) {
                 throw corrupt("summary offset for group " + hex(group.opcode()) + " points outside the summary section");
             }
+            // Overlapping groups would make the same bytes be read and counted more than once
+            if (group.start() < previousEnd) {
+                throw corrupt("summary offset for group " + hex(group.opcode()) + " overlaps another group");
+            }
+            previousEnd = group.start() + group.length();
             parseRecords(read(input, group.start(), group.length()), group.start());
         }
     }
@@ -157,15 +167,22 @@ public class McapReader
     private void readIndexedMetadata(TrinoInput input, long dataEnd)
             throws IOException
     {
-        for (MetadataIndex index : metadataIndexes) {
+        for (MetadataIndex index : metadataIndexes.values()) {
             if (index.offset() < MAGIC.length || index.length() < RECORD_HEADER_LENGTH || index.length() > dataEnd - index.offset()) {
                 throw corrupt("metadata index for '" + index.name() + "' points outside the data section");
             }
-            byte[] record = read(input, index.offset(), index.length());
-            if (record[0] != OP_METADATA) {
+            ByteBuffer record = littleEndian(read(input, index.offset(), index.length()));
+            byte opcode = record.get();
+            if (opcode != OP_METADATA) {
                 throw corrupt("metadata index for '" + index.name() + "' does not point at a metadata record");
             }
-            parseRecords(record, index.offset());
+            // The index must describe exactly one record, so it cannot smuggle in others
+            long bodyLength = record.getLong();
+            if (bodyLength != index.length() - RECORD_HEADER_LENGTH) {
+                throw corrupt("metadata index for '" + index.name() + "' has length " + index.length()
+                        + " but the record at offset " + index.offset() + " is " + (RECORD_HEADER_LENGTH + bodyLength) + " bytes");
+            }
+            parseRecord(opcode, littleEndian(record.slice()), index.offset());
         }
     }
 
@@ -271,7 +288,7 @@ public class McapReader
         long offset = fields.uint64();
         long length = fields.uint64();
         String name = fields.string("name");
-        metadataIndexes.add(new MetadataIndex(offset, length, name));
+        metadataIndexes.putIfAbsent(offset, new MetadataIndex(offset, length, name));
     }
 
     private void parseSummaryOffset(Fields fields)
