@@ -6,6 +6,9 @@ import com.google.common.collect.ImmutableSet;
 import com.google.inject.Inject;
 import io.airlift.bootstrap.LifeCycleManager;
 import io.trino.filesystem.TrinoFileSystemFactory;
+import io.trino.plugin.base.classloader.ClassLoaderSafeConnectorSplitManager;
+import io.trino.plugin.base.classloader.ClassLoaderSafeTableFunctionProcessorProvider;
+import io.trino.plugin.base.classloader.ClassLoaderSafeTableFunctionSplitProcessor;
 import io.trino.spi.connector.Connector;
 import io.trino.spi.connector.ConnectorMetadata;
 import io.trino.spi.connector.ConnectorSession;
@@ -72,7 +75,7 @@ public class McapConnector implements Connector {
 
     @Override
     public ConnectorSplitManager getSplitManager() {
-        return new McapSplitManager();
+        return new ClassLoaderSafeConnectorSplitManager(new McapSplitManager(), getClass().getClassLoader());
     }
 
     @Override
@@ -111,7 +114,10 @@ public class McapConnector implements Connector {
             ConnectorTableFunctionHandle functionHandle
         ) {
             if (functionHandle instanceof McapMetadataFunctionHandle) {
-                return new McapTableFunctionProcessorProvider(fileSystemFactory, locationResolver);
+                return new ClassLoaderSafeTableFunctionProcessorProvider(
+                    new McapTableFunctionProcessorProvider(fileSystemFactory, locationResolver),
+                    getClass().getClassLoader()
+                );
             }
             throw new IllegalArgumentException(
                 "Unsupported function handle: " + functionHandle
@@ -151,10 +157,14 @@ public class McapConnector implements Connector {
                 );
             }
 
-            return new McapMetadataFunctionProcessor(
-                fileSystemFactory.create(session),
-                locationResolver,
-                mcapSplit.getPath()
+            // process() opens the file, which may load filesystem client classes lazily
+            return new ClassLoaderSafeTableFunctionSplitProcessor(
+                new McapMetadataFunctionProcessor(
+                    fileSystemFactory.create(session),
+                    locationResolver,
+                    mcapSplit.getPath()
+                ),
+                getClass().getClassLoader()
             );
         }
     }

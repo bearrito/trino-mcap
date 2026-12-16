@@ -6,11 +6,15 @@ import io.trino.spi.connector.ConnectorSplit;
 
 import java.util.Objects;
 
+import static io.airlift.slice.SizeOf.estimatedSizeOf;
+import static io.airlift.slice.SizeOf.instanceSize;
 import static java.util.Objects.requireNonNull;
 
 public class McapMetadataFunctionSplit
         implements ConnectorSplit
 {
+    private static final int INSTANCE_SIZE = instanceSize(McapMetadataFunctionSplit.class);
+
     private final String path;
 
     @JsonCreator
@@ -26,6 +30,13 @@ public class McapMetadataFunctionSplit
     }
 
 
+
+    @Override
+    public long getRetainedSizeInBytes()
+    {
+        // Required by Trino's memory accounting, e.g. with fault-tolerant execution
+        return INSTANCE_SIZE + estimatedSizeOf(path);
+    }
 
     @Override
     public boolean equals(Object o)
