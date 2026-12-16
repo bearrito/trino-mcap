@@ -1,5 +1,10 @@
 package io.trino.plugin.mcap;
 
+import io.airlift.slice.Slices;
+import io.trino.filesystem.Location;
+import io.trino.filesystem.TrinoInputFile;
+import io.trino.filesystem.memory.MemoryInputFile;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -11,10 +16,16 @@ import java.util.Map;
  */
 final class McapFileBuilder
 {
+    static TrinoInputFile inputFile(byte[] bytes)
+    {
+        return new MemoryInputFile(Location.of("memory:///crafted.mcap"), Slices.wrappedBuffer(bytes));
+    }
+
     static final byte[] MAGIC = {(byte) 0x89, 'M', 'C', 'A', 'P', '0', '\r', '\n'};
 
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private long summaryStart;
+    private long summaryOffsetStart;
 
     McapFileBuilder()
     {
@@ -52,13 +63,41 @@ final class McapFileBuilder
 
     McapFileBuilder statistics(long messageCount, long startTime, long endTime)
     {
-        return record(0x0B, new Body().uint64(messageCount).uint16(0).uint32(0).uint32(0).uint32(0).uint32(0)
+        return statistics(messageCount, startTime, endTime, 0, 0);
+    }
+
+    McapFileBuilder statistics(long messageCount, long startTime, long endTime, long channelCount, long metadataCount)
+    {
+        return record(0x0B, new Body().uint64(messageCount).uint16(0).uint32(channelCount).uint32(0).uint32(metadataCount).uint32(0)
                 .uint64(startTime).uint64(endTime).uint32(0));
     }
 
     McapFileBuilder chunk()
     {
-        return record(0x06, new byte[32]);
+        return chunk(32);
+    }
+
+    McapFileBuilder chunk(int size)
+    {
+        return record(0x06, new byte[size]);
+    }
+
+    McapFileBuilder metadataIndex(long offset, long length, String name)
+    {
+        return record(0x0D, new Body().uint64(offset).uint64(length).string(name));
+    }
+
+    McapFileBuilder summaryOffset(int groupOpcode, long groupStart, long groupLength)
+    {
+        return record(0x0E, new Body().raw(new byte[] {(byte) groupOpcode}).uint64(groupStart).uint64(groupLength));
+    }
+
+    /**
+     * Offset at which the next record will be written.
+     */
+    long position()
+    {
+        return out.size();
     }
 
     McapFileBuilder dataEnd()
@@ -75,9 +114,18 @@ final class McapFileBuilder
         return this;
     }
 
+    /**
+     * Marks where the summary offset section starts; the footer will point here.
+     */
+    McapFileBuilder startSummaryOffsets()
+    {
+        summaryOffsetStart = out.size();
+        return this;
+    }
+
     McapFileBuilder footer()
     {
-        return record(0x02, new Body().uint64(summaryStart).uint64(0).uint32(0));
+        return record(0x02, new Body().uint64(summaryStart).uint64(summaryOffsetStart).uint32(0));
     }
 
     /**

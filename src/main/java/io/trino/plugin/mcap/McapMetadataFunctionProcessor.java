@@ -27,7 +27,6 @@ import io.trino.spi.type.Type;
 import io.trino.spi.type.TypeOperators;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.NoSuchFileException;
 import java.util.List;
 import java.util.Map;
@@ -99,12 +98,7 @@ public class McapMetadataFunctionProcessor
         try {
             // Read MCAP file
             TrinoInputFile inputFile = openInputFile();
-            long fileSize = inputFile.length();
-            McapMetadata metadata;
-            try (InputStream inputStream = inputFile.newStream()) {
-                McapReader reader = new McapReader(inputStream, fileSize);
-                metadata = reader.readMetadata(path);
-            }
+            McapMetadata metadata = new McapReader(inputFile, path).readMetadata();
 
             // Build output page
             Page page = buildPage(metadata);

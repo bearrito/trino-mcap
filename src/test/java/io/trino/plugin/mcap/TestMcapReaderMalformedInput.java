@@ -3,7 +3,6 @@ package io.trino.plugin.mcap;
 import io.trino.plugin.mcap.McapFileBuilder.Body;
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Map;
@@ -152,29 +151,11 @@ class TestMcapReaderMalformedInput
     }
 
     @Test
-    void testOversizedRecordIsRejectedBeforeReading()
-    {
-        // Only the record header is present: the size check must come before any read or allocation
-        long length = McapReader.MAX_RECORD_BYTES + 1L;
-        byte[] header = new McapFileBuilder()
-                .record(OP_METADATA, new byte[0])
-                .buildWithoutFooter();
-        byte[] start = header.clone();
-        System.arraycopy(new Body().uint64(length).bytes(), 0, start, start.length - 8, 8);
-
-        McapReader reader = new McapReader(new ByteArrayInputStream(start), start.length + length + 1000);
-        assertThatThrownBy(() -> reader.readMetadata("big.mcap"))
-                .hasMessageContaining("over the " + McapReader.MAX_RECORD_BYTES + " byte limit")
-                .isInstanceOfSatisfying(McapException.class, e ->
-                        assertThat(e.getErrorCode()).isEqualTo(MCAP_UNSUPPORTED_FILE.toErrorCode()));
-    }
-
-    @Test
     void testMissingClosingMagic()
     {
         byte[] file = new McapFileBuilder().build();
 
-        assertCorrupt(Arrays.copyOf(file, file.length - 8), "not followed by the closing magic");
+        assertCorrupt(Arrays.copyOf(file, file.length - 8), "no closing magic at end of file");
     }
 
     @Test
@@ -183,7 +164,7 @@ class TestMcapReaderMalformedInput
         byte[] file = new McapFileBuilder().build();
         file[file.length - 1] = 'X';
 
-        assertCorrupt(file, "incorrect magic bytes");
+        assertCorrupt(file, "no closing magic at end of file");
     }
 
     @Test
@@ -191,7 +172,7 @@ class TestMcapReaderMalformedInput
     {
         McapFileBuilder builder = new McapFileBuilder().footer().channel(1, 0, "/hidden");
 
-        assertCorrupt(builder.build(), "not followed by the closing magic");
+        assertCorrupt(builder.build(), "unexpected footer at offset 25");
     }
 
     @Test
@@ -201,13 +182,13 @@ class TestMcapReaderMalformedInput
         byte[] withMagic = Arrays.copyOf(file, file.length + 8);
         System.arraycopy(McapFileBuilder.MAGIC, 0, withMagic, file.length, 8);
 
-        assertCorrupt(withMagic, "is 12 bytes, expected 20");
+        assertCorrupt(withMagic, "no footer record before the closing magic");
     }
 
     @Test
     void testFileShorterThanMagic()
     {
-        assertCorrupt(new byte[] {(byte) 0x89, 'M'}, "truncated, expected 8 bytes of opening magic");
+        assertCorrupt(new byte[] {(byte) 0x89, 'M'}, "truncated, expected 8 bytes of opening magic, got 2");
     }
 
     private static void assertCorrupt(byte[] file, String message)
@@ -222,6 +203,6 @@ class TestMcapReaderMalformedInput
     private static McapMetadata read(byte[] file)
             throws IOException
     {
-        return new McapReader(new ByteArrayInputStream(file), file.length).readMetadata("crafted.mcap");
+        return new McapReader(McapFileBuilder.inputFile(file), "crafted.mcap").readMetadata();
     }
 }

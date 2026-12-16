@@ -3,10 +3,8 @@ package io.trino.plugin.mcap;
 import io.trino.filesystem.Location;
 import io.trino.filesystem.TrinoFileSystem;
 import io.trino.filesystem.TrinoInputFile;
-import io.trino.filesystem.TrinoInputStream;
 import io.trino.filesystem.local.LocalFileSystem;
 import io.trino.filesystem.local.LocalFileSystemConfig;
-import io.trino.filesystem.local.LocalInputFile;
 import io.trino.spi.Page;
 import io.trino.spi.function.table.TableFunctionProcessorState.Processed;
 import org.junit.jupiter.api.Test;
@@ -16,7 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -116,21 +114,14 @@ class TestMcapMetadataFunctionProcessor
 
     private static void assertStreamClosed(String fileName, boolean expectFailure)
     {
-        AtomicBoolean closed = new AtomicBoolean();
+        AtomicReference<TrackingInputFile> tracking = new AtomicReference<>();
         TrinoFileSystem fileSystem = new LocalFileSystem(ROOT)
         {
             @Override
             public TrinoInputFile newInputFile(Location location)
             {
-                return new LocalInputFile(location, ROOT.resolve(location.path()))
-                {
-                    @Override
-                    public TrinoInputStream newStream()
-                            throws IOException
-                    {
-                        return new CloseTrackingInputStream(super.newStream(), closed);
-                    }
-                };
+                tracking.set(new TrackingInputFile(super.newInputFile(location)));
+                return tracking.get();
             }
         };
 
@@ -141,53 +132,12 @@ class TestMcapMetadataFunctionProcessor
         else {
             processor.process();
         }
-        assertThat(closed).isTrue();
+        assertThat(tracking.get().opened.get()).isPositive();
+        assertThat(tracking.get().closed.get()).isEqualTo(tracking.get().opened.get());
     }
 
     private static McapMetadataFunctionProcessor processor(String path)
     {
         return new McapMetadataFunctionProcessor(new LocalFileSystem(ROOT), RESOLVER, path);
-    }
-
-    private static class CloseTrackingInputStream
-            extends TrinoInputStream
-    {
-        private final TrinoInputStream delegate;
-        private final AtomicBoolean closed;
-
-        CloseTrackingInputStream(TrinoInputStream delegate, AtomicBoolean closed)
-        {
-            this.delegate = delegate;
-            this.closed = closed;
-        }
-
-        @Override
-        public long getPosition()
-                throws IOException
-        {
-            return delegate.getPosition();
-        }
-
-        @Override
-        public void seek(long position)
-                throws IOException
-        {
-            delegate.seek(position);
-        }
-
-        @Override
-        public int read()
-                throws IOException
-        {
-            return delegate.read();
-        }
-
-        @Override
-        public void close()
-                throws IOException
-        {
-            closed.set(true);
-            delegate.close();
-        }
     }
 }

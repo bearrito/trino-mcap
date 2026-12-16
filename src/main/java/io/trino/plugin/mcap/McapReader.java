@@ -1,5 +1,8 @@
 package io.trino.plugin.mcap;
 
+import io.trino.filesystem.TrinoInput;
+import io.trino.filesystem.TrinoInputFile;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -12,27 +15,36 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static io.trino.plugin.mcap.McapErrorCode.MCAP_CORRUPT_FILE;
 import static io.trino.plugin.mcap.McapErrorCode.MCAP_UNSUPPORTED_FILE;
+import static java.util.Objects.requireNonNull;
 
 /**
  * Reads the channel, metadata and statistics records of an MCAP file
  * (<a href="https://mcap.dev/spec">spec</a>). Message data is never read.
  *
- * <p>The file is untrusted input: every length inside it is checked against the bytes that
- * actually remain before anything is allocated, so a corrupt or malicious file fails with
- * {@link McapErrorCode#MCAP_CORRUPT_FILE} instead of exhausting memory.
+ * <p>The reader follows the spec's layout rather than scanning the file: it reads the footer
+ * from the end of the file, then only the summary groups it needs (via the summary offsets
+ * when present), then each metadata record via its index. On object storage that is a handful
+ * of ranged reads however large the file is. Only when a file has no summary, or the summary
+ * is missing records the statistics say exist, does it fall back to scanning the data section.
+ *
+ * <p>The file is untrusted input: every length and offset inside it is checked against the
+ * bytes that actually exist before anything is allocated, so a corrupt or malicious file fails
+ * with {@link McapErrorCode#MCAP_CORRUPT_FILE} instead of exhausting memory.
  */
 public class McapReader
 {
     private static final byte[] MAGIC = {(byte) 0x89, 'M', 'C', 'A', 'P', '0', '\r', '\n'};
     private static final int RECORD_HEADER_LENGTH = 9; // opcode (1) + length (8)
     private static final int FOOTER_BODY_LENGTH = 20; // summary_start (8) + summary_offset_start (8) + summary_crc (4)
+    private static final int FOOTER_RECORD_LENGTH = RECORD_HEADER_LENGTH + FOOTER_BODY_LENGTH;
 
-    // Records we parse are buffered whole; no legitimate schema, channel, metadata or
-    // statistics record comes close to this
+    // Upper bound on any single buffered read (a record, a summary group, or the summary);
+    // no legitimate file comes close for the records this reader needs
     static final int MAX_RECORD_BYTES = 64 * 1024 * 1024;
 
     private static final byte OP_FOOTER = 0x02;
@@ -41,114 +53,230 @@ public class McapReader
     private static final byte OP_CHUNK = 0x06;
     private static final byte OP_STATISTICS = 0x0B;
     private static final byte OP_METADATA = 0x0C;
+    private static final byte OP_METADATA_INDEX = 0x0D;
+    private static final byte OP_SUMMARY_OFFSET = 0x0E;
 
-    private final InputStream inputStream;
-    private final long fileSize;
+    // Summary groups holding the records this reader uses
+    private static final Set<Byte> WANTED_GROUPS = Set.of(OP_SCHEMA, OP_CHANNEL, OP_STATISTICS, OP_METADATA_INDEX);
+
+    private final TrinoInputFile inputFile;
+    private final String filePath;
     private final Map<Integer, String> schemaNames = new TreeMap<>();
     private final Map<Integer, ChannelRecord> channels = new TreeMap<>();
     private final Map<String, Map<String, String>> metadata = new LinkedHashMap<>();
+    private final List<MetadataIndex> metadataIndexes = new ArrayList<>();
+    private final List<SummaryOffset> summaryOffsets = new ArrayList<>();
     private Statistics statistics;
-    private long position;
-    private String filePath = "";
+    private long fileSize;
 
-    public McapReader(InputStream inputStream, long fileSize)
+    public McapReader(TrinoInputFile inputFile, String filePath)
     {
-        this.inputStream = inputStream;
-        this.fileSize = fileSize;
+        this.inputFile = requireNonNull(inputFile, "inputFile is null");
+        this.filePath = requireNonNull(filePath, "filePath is null");
     }
 
-    public McapMetadata readMetadata(String filePath)
+    public McapMetadata readMetadata()
             throws IOException
     {
-        this.filePath = filePath;
-        checkMagic(readExactly(MAGIC.length, "opening magic"));
-        position = MAGIC.length;
-
-        boolean sawChunk = false;
-        while (true) {
-            long recordStart = position;
-            int opcodeInt = inputStream.read();
-            if (opcodeInt == -1) {
-                // Every complete MCAP file ends with a footer, so reaching EOF first
-                // means the file was cut off on a record boundary
-                throw corrupt("truncated, no footer record found");
+        fileSize = inputFile.length();
+        if (fileSize < MAGIC.length) {
+            throw corrupt("truncated, expected 8 bytes of opening magic, got " + fileSize);
+        }
+        try (TrinoInput input = inputFile.newInput()) {
+            checkMagic(read(input, 0, MAGIC.length));
+            if (fileSize < 2L * MAGIC.length + FOOTER_RECORD_LENGTH) {
+                throw corrupt("truncated, " + fileSize + " bytes is too short to hold a footer");
             }
-            byte opcode = (byte) opcodeInt;
-            byte[] lengthBytes = inputStream.readNBytes(8);
-            if (lengthBytes.length != 8) {
-                throw corrupt("truncated, incomplete record header for opcode " + hex(opcode));
-            }
-            long length = ByteBuffer.wrap(lengthBytes).order(ByteOrder.LITTLE_ENDIAN).getLong();
 
-            // Compare by subtraction: adding a corrupt, huge length to position could overflow.
-            // Checking before skipping matters too: skip() on some streams (e.g. FileInputStream)
-            // silently moves past end of file.
-            long bodyStart = recordStart + RECORD_HEADER_LENGTH;
-            if (length < 0 || length > fileSize - bodyStart) {
-                throw corrupt("truncated, record with opcode " + hex(opcode) + " at offset " + recordStart
-                        + " declares " + length + " bytes but file size is " + fileSize);
+            long footerStart = fileSize - MAGIC.length - FOOTER_RECORD_LENGTH;
+            ByteBuffer tail = littleEndian(read(input, footerStart, FOOTER_RECORD_LENGTH + MAGIC.length));
+            if (!Arrays.equals(Arrays.copyOfRange(tail.array(), FOOTER_RECORD_LENGTH, tail.capacity()), MAGIC)) {
+                throw corrupt("no closing magic at end of file, the file is truncated or not MCAP");
             }
-            position = bodyStart + length;
+            byte opcode = tail.get();
+            long length = tail.getLong();
+            if (opcode != OP_FOOTER || length != FOOTER_BODY_LENGTH) {
+                throw corrupt("no footer record before the closing magic at offset " + footerStart);
+            }
+            long summaryStart = tail.getLong();
+            long summaryOffsetStart = tail.getLong();
 
-            if (opcode == OP_FOOTER) {
-                readFooter(length, recordStart, sawChunk);
+            if (summaryStart == 0) {
+                if (scanDataSection(footerStart)) {
+                    // Channel and schema records are then only inside the chunks, which are
+                    // compressed and not read, so returning no channels would be silently wrong
+                    throw unsupported("it has chunks but no summary section, so its channels cannot be read without decompressing every chunk");
+                }
                 return buildMetadata();
             }
-            if (opcode == OP_CHUNK) {
-                sawChunk = true;
+
+            readSummary(input, summaryStart, summaryOffsetStart, footerStart);
+            readIndexedMetadata(input, summaryStart);
+            if (summaryIsIncomplete()) {
+                metadata.clear();
+                boolean sawChunk = scanDataSection(summaryStart);
+                if (sawChunk && statistics != null && channels.size() < statistics.channelCount()) {
+                    throw unsupported("its summary lists " + channels.size() + " of " + statistics.channelCount()
+                            + " channels and the rest are inside chunks, which are not read");
+                }
             }
-            if (!isParsedOpcode(opcode)) {
-                // Chunks and messages can be large: skip them without buffering
-                inputStream.skipNBytes(length);
-                continue;
-            }
-            if (length > MAX_RECORD_BYTES) {
-                throw new McapException(MCAP_UNSUPPORTED_FILE, "Unsupported MCAP file " + filePath + ": record with opcode "
-                        + hex(opcode) + " at offset " + recordStart + " is " + length + " bytes, over the "
-                        + MAX_RECORD_BYTES + " byte limit");
-            }
-            parseRecord(opcode, readExactly((int) length, "record body"), recordStart);
+            return buildMetadata();
         }
     }
 
-    private void readFooter(long length, long recordStart, boolean sawChunk)
+    private void readSummary(TrinoInput input, long summaryStart, long summaryOffsetStart, long footerStart)
             throws IOException
     {
-        if (length != FOOTER_BODY_LENGTH) {
-            throw corrupt("footer at offset " + recordStart + " is " + length + " bytes, expected " + FOOTER_BODY_LENGTH);
+        if (summaryStart < MAGIC.length || summaryStart > footerStart) {
+            throw corrupt("footer summary_start " + summaryStart + " is outside the file");
         }
-        if (fileSize - position != MAGIC.length) {
-            throw corrupt("footer at offset " + recordStart + " is not followed by the closing magic at end of file");
+        if (summaryOffsetStart == 0) {
+            parseRecords(read(input, summaryStart, footerStart - summaryStart), summaryStart);
+            return;
         }
-        ByteBuffer footer = ByteBuffer.wrap(readExactly(FOOTER_BODY_LENGTH, "footer")).order(ByteOrder.LITTLE_ENDIAN);
-        long summaryStart = footer.getLong();
-        checkMagic(readExactly(MAGIC.length, "closing magic"));
+        if (summaryOffsetStart < summaryStart || summaryOffsetStart > footerStart) {
+            throw corrupt("footer summary_offset_start " + summaryOffsetStart + " is outside the summary section");
+        }
 
-        if (summaryStart == 0 && sawChunk) {
-            // Channel and schema records are then only inside the chunks, which are compressed
-            // and not read, so returning no channels would be silently wrong
-            throw new McapException(MCAP_UNSUPPORTED_FILE, "Unsupported MCAP file " + filePath
-                    + ": it has chunks but no summary section, so its channels cannot be read without decompressing every chunk");
+        // Summary offsets say where each group of summary records is, so the chunk and
+        // attachment indexes (the bulk of a large file's summary) are never read
+        parseRecords(read(input, summaryOffsetStart, footerStart - summaryOffsetStart), summaryOffsetStart);
+        for (SummaryOffset group : summaryOffsets) {
+            if (!WANTED_GROUPS.contains(group.opcode())) {
+                continue;
+            }
+            if (group.start() < summaryStart || group.length() < 0 || group.length() > summaryOffsetStart - group.start()) {
+                throw corrupt("summary offset for group " + hex(group.opcode()) + " points outside the summary section");
+            }
+            parseRecords(read(input, group.start(), group.length()), group.start());
         }
     }
 
-    private static boolean isParsedOpcode(byte opcode)
+    private void readIndexedMetadata(TrinoInput input, long dataEnd)
+            throws IOException
     {
-        return opcode == OP_SCHEMA
-                || opcode == OP_CHANNEL
-                || opcode == OP_METADATA
-                || opcode == OP_STATISTICS;
+        for (MetadataIndex index : metadataIndexes) {
+            if (index.offset() < MAGIC.length || index.length() < RECORD_HEADER_LENGTH || index.length() > dataEnd - index.offset()) {
+                throw corrupt("metadata index for '" + index.name() + "' points outside the data section");
+            }
+            byte[] record = read(input, index.offset(), index.length());
+            if (record[0] != OP_METADATA) {
+                throw corrupt("metadata index for '" + index.name() + "' does not point at a metadata record");
+            }
+            parseRecords(record, index.offset());
+        }
     }
 
-    private void parseRecord(byte opcode, byte[] body, long offset)
+    /**
+     * Whether records the statistics say exist are missing from the summary, or there is no way
+     * to tell and no metadata index either. Writers may leave either out of the summary.
+     */
+    private boolean summaryIsIncomplete()
+    {
+        if (statistics == null) {
+            return metadataIndexes.isEmpty();
+        }
+        return metadataIndexes.size() < statistics.metadataCount() || channels.size() < statistics.channelCount();
+    }
+
+    /**
+     * Reads the records between the opening magic and {@code end} sequentially, skipping
+     * those it does not parse. Returns whether it saw a chunk.
+     */
+    private boolean scanDataSection(long end)
+            throws IOException
+    {
+        boolean sawChunk = false;
+        try (InputStream stream = inputFile.newStream()) {
+            stream.skipNBytes(MAGIC.length);
+            long position = MAGIC.length;
+            while (position < end) {
+                long recordStart = position;
+                if (end - recordStart < RECORD_HEADER_LENGTH) {
+                    throw corrupt("truncated, incomplete record header at offset " + recordStart);
+                }
+                ByteBuffer header = littleEndian(readExactly(stream, RECORD_HEADER_LENGTH, "record header"));
+                byte opcode = header.get();
+                long length = header.getLong();
+                // Compare by subtraction: adding a corrupt, huge length to position could overflow.
+                // Checking before skipping matters too: skip() on some streams (e.g. FileInputStream)
+                // silently moves past end of file.
+                long bodyStart = recordStart + RECORD_HEADER_LENGTH;
+                if (length < 0 || length > end - bodyStart) {
+                    throw corrupt("record with opcode " + hex(opcode) + " at offset " + recordStart
+                            + " declares " + length + " bytes but its section ends at offset " + end);
+                }
+                position = bodyStart + length;
+
+                if (opcode == OP_FOOTER) {
+                    throw corrupt("unexpected footer at offset " + recordStart + ", before the end of the file");
+                }
+                if (opcode == OP_CHUNK) {
+                    sawChunk = true;
+                }
+                if (opcode == OP_SCHEMA || opcode == OP_CHANNEL || opcode == OP_METADATA || opcode == OP_STATISTICS) {
+                    checkReadSize(length, recordStart);
+                    parseRecord(opcode, littleEndian(readExactly(stream, (int) length, "record body")), recordStart);
+                }
+                else {
+                    // Chunks and messages can be large: skip them without buffering
+                    stream.skipNBytes(length);
+                }
+            }
+        }
+        return sawChunk;
+    }
+
+    /**
+     * Parses a run of whole records, such as a summary group.
+     */
+    private void parseRecords(byte[] bytes, long baseOffset)
+    {
+        ByteBuffer buffer = littleEndian(bytes);
+        while (buffer.hasRemaining()) {
+            long offset = baseOffset + buffer.position();
+            if (buffer.remaining() < RECORD_HEADER_LENGTH) {
+                throw corrupt("truncated record header at offset " + offset);
+            }
+            byte opcode = buffer.get();
+            long length = buffer.getLong();
+            if (length < 0 || length > buffer.remaining()) {
+                throw corrupt("record with opcode " + hex(opcode) + " at offset " + offset + " declares " + length
+                        + " bytes but only " + buffer.remaining() + " remain in its section");
+            }
+            ByteBuffer body = littleEndian(buffer.slice(buffer.position(), (int) length));
+            buffer.position(buffer.position() + (int) length);
+            parseRecord(opcode, body, offset);
+        }
+    }
+
+    private void parseRecord(byte opcode, ByteBuffer body, long offset)
     {
         switch (opcode) {
             case OP_SCHEMA -> parseSchema(new Fields(body, "schema record at offset " + offset));
             case OP_CHANNEL -> parseChannel(new Fields(body, "channel record at offset " + offset));
             case OP_METADATA -> parseMetadata(new Fields(body, "metadata record at offset " + offset));
             case OP_STATISTICS -> parseStatistics(new Fields(body, "statistics record at offset " + offset));
-            default -> throw new IllegalArgumentException("Unexpected opcode " + hex(opcode));
+            case OP_METADATA_INDEX -> parseMetadataIndex(new Fields(body, "metadata index record at offset " + offset));
+            case OP_SUMMARY_OFFSET -> parseSummaryOffset(new Fields(body, "summary offset record at offset " + offset));
+            default -> {} // records this reader does not use
         }
+    }
+
+    private void parseMetadataIndex(Fields fields)
+    {
+        long offset = fields.uint64();
+        long length = fields.uint64();
+        String name = fields.string("name");
+        metadataIndexes.add(new MetadataIndex(offset, length, name));
+    }
+
+    private void parseSummaryOffset(Fields fields)
+    {
+        byte groupOpcode = fields.uint8();
+        long groupStart = fields.uint64();
+        long groupLength = fields.uint64();
+        summaryOffsets.add(new SummaryOffset(groupOpcode, groupStart, groupLength));
     }
 
     private void parseSchema(Fields fields)
@@ -213,12 +341,29 @@ public class McapReader
                 metadata);
     }
 
-    private byte[] readExactly(int length, String what)
+    private byte[] read(TrinoInput input, long position, long length)
+            throws IOException
+    {
+        checkReadSize(length, position);
+        byte[] bytes = new byte[(int) length];
+        input.readFully(position, bytes, 0, bytes.length);
+        return bytes;
+    }
+
+    private void checkReadSize(long length, long position)
+    {
+        if (length > MAX_RECORD_BYTES) {
+            throw unsupported(length + " bytes at offset " + position + " would have to be read at once, over the "
+                    + MAX_RECORD_BYTES + " byte limit");
+        }
+    }
+
+    private byte[] readExactly(InputStream stream, int length, String what)
             throws IOException
     {
         // readNBytes blocks until all bytes arrive; plain read() may return fewer,
         // e.g. on S3/network streams
-        byte[] bytes = inputStream.readNBytes(length);
+        byte[] bytes = stream.readNBytes(length);
         if (bytes.length != length) {
             throw corrupt("truncated, expected " + length + " bytes of " + what + ", got " + bytes.length);
         }
@@ -230,6 +375,21 @@ public class McapReader
         if (!Arrays.equals(magic, MAGIC)) {
             throw corrupt("incorrect magic bytes");
         }
+    }
+
+    private static ByteBuffer littleEndian(byte[] bytes)
+    {
+        return littleEndian(ByteBuffer.wrap(bytes));
+    }
+
+    private static ByteBuffer littleEndian(ByteBuffer buffer)
+    {
+        return buffer.order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private McapException unsupported(String detail)
+    {
+        return new McapException(MCAP_UNSUPPORTED_FILE, "Unsupported MCAP file " + filePath + ": " + detail);
     }
 
     private McapException corrupt(String detail)
@@ -250,10 +410,16 @@ public class McapReader
         private final ByteBuffer buffer;
         private final String record;
 
-        Fields(byte[] body, String record)
+        Fields(ByteBuffer body, String record)
         {
-            this.buffer = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
+            this.buffer = body;
             this.record = record;
+        }
+
+        byte uint8()
+        {
+            require(1, "field");
+            return buffer.get();
         }
 
         int uint16()
@@ -330,6 +496,10 @@ public class McapReader
     }
 
     private record ChannelRecord(int id, int schemaId, String topic, String messageEncoding, Map<String, String> metadata) {}
+
+    private record MetadataIndex(long offset, long length, String name) {}
+
+    private record SummaryOffset(byte opcode, long start, long length) {}
 
     private record Statistics(long messageCount, long startTime, long endTime, long channelCount, long metadataCount) {}
 }
