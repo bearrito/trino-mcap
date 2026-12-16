@@ -3,6 +3,7 @@ package io.trino.plugin.mcap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 
 import static java.util.Objects.requireNonNull;
 
@@ -10,26 +11,26 @@ public class McapMetadata
 {
     private final String filePath;
     private final long fileSizeBytes;
-    private final long messageCount;
-    private final long startTimeNs;
-    private final long endTimeNs;
+    private final OptionalLong messageCount;
+    private final OptionalLong startTimeNs;
+    private final OptionalLong endTimeNs;
     private final List<Channel> channels;
     private final Map<String, Map<String, String>> metadata;
 
     public McapMetadata(
             String filePath,
             long fileSizeBytes,
-            long messageCount,
-            long startTimeNs,
-            long endTimeNs,
+            OptionalLong messageCount,
+            OptionalLong startTimeNs,
+            OptionalLong endTimeNs,
             List<Channel> channels,
             Map<String, Map<String, String>> metadata)
     {
         this.filePath = requireNonNull(filePath, "filePath is null");
         this.fileSizeBytes = fileSizeBytes;
-        this.messageCount = messageCount;
-        this.startTimeNs = startTimeNs;
-        this.endTimeNs = endTimeNs;
+        this.messageCount = requireNonNull(messageCount, "messageCount is null");
+        this.startTimeNs = requireNonNull(startTimeNs, "startTimeNs is null");
+        this.endTimeNs = requireNonNull(endTimeNs, "endTimeNs is null");
         this.channels = requireNonNull(channels, "channels is null");
         this.metadata = requireNonNull(metadata, "metadata is null");
     }
@@ -44,17 +45,17 @@ public class McapMetadata
         return fileSizeBytes;
     }
 
-    public long getMessageCount()
+    public OptionalLong getMessageCount()
     {
         return messageCount;
     }
 
-    public long getStartTimeNs()
+    public OptionalLong getStartTimeNs()
     {
         return startTimeNs;
     }
 
-    public long getEndTimeNs()
+    public OptionalLong getEndTimeNs()
     {
         return endTimeNs;
     }
@@ -80,9 +81,9 @@ public class McapMetadata
         }
         McapMetadata that = (McapMetadata) o;
         return fileSizeBytes == that.fileSizeBytes &&
-                messageCount == that.messageCount &&
-                startTimeNs == that.startTimeNs &&
-                endTimeNs == that.endTimeNs &&
+                messageCount.equals(that.messageCount) &&
+                startTimeNs.equals(that.startTimeNs) &&
+                endTimeNs.equals(that.endTimeNs) &&
                 Objects.equals(filePath, that.filePath) &&
                 Objects.equals(channels, that.channels) &&
                 Objects.equals(metadata, that.metadata);

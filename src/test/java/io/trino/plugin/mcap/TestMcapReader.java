@@ -100,9 +100,9 @@ class TestMcapReader
             assertThat(channel.getSchemaName()).isEqualTo("sensor_msgs/Temperature");
 
             // Statistics should show message count
-            assertThat(metadata.getMessageCount()).isEqualTo(5);
-            assertThat(metadata.getStartTimeNs()).isGreaterThan(0);
-            assertThat(metadata.getEndTimeNs()).isGreaterThan(metadata.getStartTimeNs());
+            assertThat(metadata.getMessageCount()).hasValue(5);
+            assertThat(metadata.getStartTimeNs().getAsLong()).isGreaterThan(0);
+            assertThat(metadata.getEndTimeNs().getAsLong()).isGreaterThan(metadata.getStartTimeNs().getAsLong());
         }
     }
 
@@ -118,7 +118,7 @@ class TestMcapReader
             McapMetadata metadata = reader.readMetadata(filePath.toString());
 
             assertThat(metadata.getChannels()).hasSize(3);
-            assertThat(metadata.getMessageCount()).isGreaterThan(0);
+            assertThat(metadata.getMessageCount().getAsLong()).isGreaterThan(0);
 
             // Check we have the expected channels
             assertThat(metadata.getChannels())

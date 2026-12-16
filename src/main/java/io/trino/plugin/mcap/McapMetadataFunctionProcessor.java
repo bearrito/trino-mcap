@@ -32,6 +32,7 @@ import java.nio.file.NoSuchFileException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 public class McapMetadataFunctionProcessor
     implements TableFunctionSplitProcessor
@@ -151,13 +152,14 @@ public class McapMetadataFunctionProcessor
         BIGINT.writeLong(builders[1], metadata.getFileSizeBytes());
 
         // Column 2: message_count (BIGINT)
-        BIGINT.writeLong(builders[2], metadata.getMessageCount());
+        // Statistics are optional in MCAP: without them these are NULL, not made-up values
+        writeOptionalLong(builders[2], metadata.getMessageCount());
 
         // Column 3: start_time_ns (BIGINT)
-        BIGINT.writeLong(builders[3], metadata.getStartTimeNs());
+        writeOptionalLong(builders[3], metadata.getStartTimeNs());
 
         // Column 4: end_time_ns (BIGINT)
-        BIGINT.writeLong(builders[4], metadata.getEndTimeNs());
+        writeOptionalLong(builders[4], metadata.getEndTimeNs());
 
         // Column 5: channels (ARRAY(ROW(...)))
         writeChannelsArray(builders[5], metadata.getChannels());
@@ -176,6 +178,14 @@ public class McapMetadataFunctionProcessor
             builders[5].build(),
             builders[6].build()
         );
+    }
+
+    private static void writeOptionalLong(BlockBuilder builder, OptionalLong value) {
+        if (value.isPresent()) {
+            BIGINT.writeLong(builder, value.getAsLong());
+        } else {
+            builder.appendNull();
+        }
     }
 
     private void writeChannelsArray(
