@@ -6,6 +6,7 @@ import io.trino.filesystem.local.LocalFileSystemConfig;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -48,10 +49,10 @@ public class McapLocationResolver
 
         Optional<String> scheme = location.scheme();
         boolean fileUri = scheme.isPresent() && scheme.get().equalsIgnoreCase("file");
-        boolean localUri = scheme.isPresent() && scheme.get().equals("local");
-        if (fileUri && location.host().isPresent()) {
+        boolean localUri = scheme.isPresent() && scheme.get().equalsIgnoreCase("local");
+        if ((fileUri || localUri) && location.host().isPresent()) {
             throw new McapException(MCAP_INVALID_PATH,
-                    "Invalid path '" + path + "': file: URIs with a host are not supported, use file:///path/to/file");
+                    "Invalid path '" + path + "': " + scheme.get() + ": URIs with a host are not supported, use " + scheme.get() + ":///path/to/file");
         }
         if (scheme.isPresent() && !fileUri && !localUri) {
             return location;
@@ -60,29 +61,38 @@ public class McapLocationResolver
         Path root = localRoot.orElseThrow(() -> new McapException(MCAP_FILESYSTEM_NOT_ENABLED,
                 "Cannot read " + path + ": local files are not enabled. "
                         + "Set fs.native-local.enabled=true and local.location in the catalog properties"));
-        Path realRoot = realPath(root);
+        try {
+            return resolveLocal(path, location.path(), localUri, root);
+        }
+        catch (InvalidPathException e) {
+            // For example a NUL character, which Trino's Location accepts but the JDK does not
+            throw new McapException(MCAP_INVALID_PATH, "Invalid path '" + path + "': " + e.getMessage(), e);
+        }
+    }
 
+    private static Location resolveLocal(String path, String locationPath, boolean localUri, Path root)
+    {
+        Path realRoot = realPath(root);
+        Path relative;
         if (localUri) {
             // Already relative to local.location
-            Path relative = Path.of(location.path()).normalize();
-            if (relative.startsWith("..")) {
-                throw new McapException(MCAP_INVALID_PATH, "Invalid path '" + path + "': it is outside local.location (" + root + ")");
+            relative = Path.of(locationPath).normalize();
+            if (relative.isAbsolute() || relative.startsWith("..")) {
+                throw new McapException(MCAP_INVALID_PATH, "Cannot read " + path + ": it is outside local.location (" + root + ")");
             }
-            checkSymbolicLinks(path, realRoot, relative);
-            return location;
-        }
-
-        // local.location may itself be a symbolic link, so accept paths under either spelling
-        Path file = Path.of("/" + location.path()).normalize();
-        Path relative;
-        if (file.startsWith(root)) {
-            relative = root.relativize(file);
-        }
-        else if (file.startsWith(realRoot)) {
-            relative = realRoot.relativize(file);
         }
         else {
-            throw new McapException(MCAP_INVALID_PATH, "Cannot read " + path + ": it is outside local.location (" + root + ")");
+            // local.location may itself be a symbolic link, so accept paths under either spelling
+            Path file = Path.of("/" + locationPath).normalize();
+            if (file.startsWith(root)) {
+                relative = root.relativize(file);
+            }
+            else if (file.startsWith(realRoot)) {
+                relative = realRoot.relativize(file);
+            }
+            else {
+                throw new McapException(MCAP_INVALID_PATH, "Cannot read " + path + ": it is outside local.location (" + root + ")");
+            }
         }
         if (relative.toString().isEmpty()) {
             throw new McapException(MCAP_INVALID_PATH, "Cannot read " + path + ": it is the local.location directory, not a file");

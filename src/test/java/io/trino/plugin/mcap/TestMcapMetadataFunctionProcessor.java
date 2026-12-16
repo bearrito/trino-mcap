@@ -92,9 +92,18 @@ class TestMcapMetadataFunctionProcessor
     @Test
     void testOtherFilesystemArgumentErrorsAreInvalidPath()
     {
-        assertThatThrownBy(() -> processor("local:///../outside.mcap").process())
+        TrinoFileSystem fileSystem = new LocalFileSystem(ROOT)
+        {
+            @Override
+            public TrinoInputFile newInputFile(Location location)
+            {
+                throw new IllegalArgumentException("Location references data outside of the root: " + location);
+            }
+        };
+
+        assertThatThrownBy(() -> new McapMetadataFunctionProcessor(fileSystem, RESOLVER, "s3://bucket/x.mcap").process())
                 .isInstanceOf(McapException.class)
-                .hasMessageContaining("Invalid path 'local:///../outside.mcap'")
+                .hasMessageContaining("Invalid path 's3://bucket/x.mcap': Location references data outside of the root")
                 .hasMessageNotContaining("fs.native-s3.enabled")
                 .extracting(e -> ((McapException) e).getErrorCode())
                 .isEqualTo(McapErrorCode.MCAP_INVALID_PATH.toErrorCode());

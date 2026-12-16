@@ -85,7 +85,7 @@ class TestMcapLocationResolver
             assertThatThrownBy(() -> RESOLVER.resolve(path))
                     .as(path)
                     .isInstanceOf(McapException.class)
-                    .hasMessageContaining("file: URIs with a host are not supported");
+                    .hasMessageContaining("URIs with a host are not supported");
         }
     }
 
@@ -165,6 +165,30 @@ class TestMcapLocationResolver
         assertThatThrownBy(() -> RESOLVER.resolve("local:///../etc/x.mcap"))
                 .isInstanceOf(McapException.class)
                 .hasMessageContaining("outside local.location");
+    }
+
+    @Test
+    void testNulCharacterIsInvalidPath()
+    {
+        for (String path : new String[] {"/data/a\u0000b.mcap", "local:///sub/f\u0000.mcap", "file:///data/a\u0000b.mcap"}) {
+            assertErrorCode(RESOLVER, path, McapErrorCode.MCAP_INVALID_PATH);
+        }
+    }
+
+    @Test
+    void testLocalUriEdgeCases()
+    {
+        assertResolves(RESOLVER, "LOCAL:///x.mcap", "local:///x.mcap");
+        assertResolves(RESOLVER, "local:///a/../x.mcap", "local:///x.mcap");
+        assertThatThrownBy(() -> RESOLVER.resolve("local:////etc/passwd"))
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("outside local.location");
+        assertThatThrownBy(() -> RESOLVER.resolve("local://host/x.mcap"))
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("URIs with a host are not supported");
+        assertThatThrownBy(() -> RESOLVER.resolve("local:///"))
+                .isInstanceOf(McapException.class)
+                .hasMessageContaining("is the local.location directory");
     }
 
     @Test
