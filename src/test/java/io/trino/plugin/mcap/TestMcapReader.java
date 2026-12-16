@@ -175,7 +175,49 @@ class TestMcapReader
         assertThatThrownBy(() -> new McapReader(inputFile(file), "x.mcap").readMetadata())
                 .isInstanceOfSatisfying(McapException.class, e ->
                         assertThat(e.getErrorCode()).isEqualTo(MCAP_UNSUPPORTED_FILE.toErrorCode()))
-                .hasMessageContaining("summary lists 0 of 2 channels");
+                .hasMessageContaining("does not list all channels (0 of 2)");
+    }
+
+    @Test
+    void testChannelsOutsideSummaryWithoutStatisticsAreScanned()
+            throws Exception
+    {
+        // No statistics, channel only in the (unchunked) data section, metadata indexed in the summary
+        McapFileBuilder builder = new McapFileBuilder().channel(1, 0, "/topic");
+        long metadataOffset = builder.position();
+        builder.metadata("m", Map.of("k", "v"));
+        long metadataLength = builder.position() - metadataOffset;
+        builder.dataEnd().startSummary().metadataIndex(metadataOffset, metadataLength, "m");
+
+        McapMetadata metadata = new McapReader(inputFile(builder.build()), "x.mcap").readMetadata();
+
+        assertThat(metadata.getChannels()).extracting(Channel::getTopic).containsExactly("/topic");
+        assertThat(metadata.getMetadata()).isEqualTo(Map.of("m", Map.of("k", "v")));
+    }
+
+    @Test
+    void testChannelsOnlyInsideChunksWithoutStatistics()
+    {
+        // Summary holds a metadata index (reached via summary offsets) but no statistics or channels
+        McapFileBuilder indexed = new McapFileBuilder();
+        long metadataOffset = indexed.position();
+        indexed.metadata("m", Map.of());
+        long metadataLength = indexed.position() - metadataOffset;
+        indexed.chunk().dataEnd().startSummary();
+        long indexStart = indexed.position();
+        indexed.metadataIndex(metadataOffset, metadataLength, "m");
+        long indexLength = indexed.position() - indexStart;
+        indexed.startSummaryOffsets().summaryOffset(0x0D, indexStart, indexLength);
+
+        // Summary holds only a schema
+        McapFileBuilder schemaOnly = new McapFileBuilder().chunk().dataEnd().startSummary().schema(1, "pkg/T");
+
+        for (byte[] file : new byte[][] {indexed.build(), schemaOnly.build()}) {
+            assertThatThrownBy(() -> new McapReader(inputFile(file), "x.mcap").readMetadata())
+                    .isInstanceOfSatisfying(McapException.class, e ->
+                            assertThat(e.getErrorCode()).isEqualTo(MCAP_UNSUPPORTED_FILE.toErrorCode()))
+                    .hasMessageContaining("does not list all channels");
+        }
     }
 
     @Test

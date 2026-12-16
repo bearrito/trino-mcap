@@ -115,9 +115,11 @@ public class McapReader
             if (summaryIsIncomplete()) {
                 metadata.clear();
                 boolean sawChunk = scanDataSection(summaryStart);
-                if (sawChunk && statistics != null && channels.size() < statistics.channelCount()) {
-                    throw unsupported("its summary lists " + channels.size() + " of " + statistics.channelCount()
-                            + " channels and the rest are inside chunks, which are not read");
+                boolean channelsMissing = statistics == null ? channels.isEmpty() : channels.size() < statistics.channelCount();
+                if (sawChunk && channelsMissing) {
+                    throw unsupported("its summary does not list all channels"
+                            + (statistics == null ? "" : " (" + channels.size() + " of " + statistics.channelCount() + ")")
+                            + " and the rest are inside chunks, which are not read");
                 }
             }
             return buildMetadata();
@@ -168,13 +170,14 @@ public class McapReader
     }
 
     /**
-     * Whether records the statistics say exist are missing from the summary, or there is no way
-     * to tell and no metadata index either. Writers may leave either out of the summary.
+     * Whether records the statistics say exist are missing from the summary. Without statistics
+     * there is no way to tell, so a summary without channels or without metadata indexes is
+     * treated as incomplete: writers may leave either out of the summary.
      */
     private boolean summaryIsIncomplete()
     {
         if (statistics == null) {
-            return metadataIndexes.isEmpty();
+            return metadataIndexes.isEmpty() || channels.isEmpty();
         }
         return metadataIndexes.size() < statistics.metadataCount() || channels.size() < statistics.channelCount();
     }
