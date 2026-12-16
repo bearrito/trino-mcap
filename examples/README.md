@@ -221,7 +221,7 @@ CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id,
 WHERE c.topic LIKE '/camera/%';
 
 -- Count channels
-SELECT array_length(channels) AS channel_count
+SELECT cardinality(channels) AS channel_count
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'));
 ```
 
@@ -242,11 +242,7 @@ CROSS JOIN UNNEST(metadata) AS m(m_key, m_value)
 WHERE m_key = 'robot_info';
 
 -- Check if metadata key exists
-SELECT 
-    CASE WHEN map_keys(metadata) @> ARRAY['robot_info'] 
-         THEN 'yes' 
-         ELSE 'no' 
-    END AS has_robot_info
+SELECT contains(map_keys(metadata), 'robot_info') AS has_robot_info
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'));
 ```
 
