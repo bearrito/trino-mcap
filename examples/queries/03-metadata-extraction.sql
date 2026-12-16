@@ -5,7 +5,7 @@
 SELECT
     m_key AS metadata_name,
     m_value AS metadata_content
-FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/data.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/sample.mcap'))
 CROSS JOIN UNNEST(metadata) AS m(m_key, m_value);
 
 -- Explanation:
@@ -30,7 +30,7 @@ SELECT
     element_at(m_value, 'robot_id') AS robot_id,
     element_at(m_value, 'version') AS version,
     element_at(m_value, 'location') AS location
-FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/data.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/sample.mcap'))
 CROSS JOIN UNNEST(metadata) AS m(m_key, m_value)
 WHERE m_key = 'robot_info';
 

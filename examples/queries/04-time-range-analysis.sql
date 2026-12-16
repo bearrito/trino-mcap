@@ -9,7 +9,7 @@ SELECT
     (end_time_ns - start_time_ns) / 1e9 AS duration_seconds,
     message_count,
     message_count / ((end_time_ns - start_time_ns) / 1e9) AS messages_per_second
-FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/file1.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/sample.mcap'))
 
 UNION ALL
 
@@ -20,7 +20,7 @@ SELECT
     (end_time_ns - start_time_ns) / 1e9 AS duration_seconds,
     message_count,
     message_count / ((end_time_ns - start_time_ns) / 1e9) AS messages_per_second
-FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/file2.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/sample.mcap'))
 
 ORDER BY start_time;
 
@@ -48,7 +48,7 @@ SELECT
     file_path,
     from_unixtime(start_time_ns / 1e9) AS start_time,
     message_count
-FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/data.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/sample.mcap'))
 WHERE from_unixtime(start_time_ns / 1e9) BETWEEN
     TIMESTAMP '2024-01-15 10:00:00' AND TIMESTAMP '2024-01-15 12:00:00';
 
@@ -57,6 +57,6 @@ SELECT
     file_path,
     (end_time_ns - start_time_ns) / 1e9 AS duration_seconds,
     message_count
-FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/data.mcap'))
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/sample.mcap'))
 ORDER BY duration_seconds DESC
 LIMIT 10;
