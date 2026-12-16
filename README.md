@@ -8,12 +8,12 @@ This connector enables SQL-based metadata inspection of MCAP files directly from
 - Discover available channels/topics in MCAP files
 - Understand message types and schemas
 - Check file statistics before running expensive queries
-- Catalog MCAP files across filesystem, S3, or MinIO storage
+- Catalog MCAP files across local and S3 storage
 
 ## Features
 
 - **Table Function**: Query MCAP metadata using `mcap_metadata(path)` function
-- **Multiple Storage Backends**: Supports local filesystem, S3, and MinIO/S3-compatible storage
+- **Multiple Storage Backends**: Supports local files, S3 and S3-compatible storage through Trino's filesystem layer
 - **Metadata Extraction**: Read file metadata, channel information, and statistics without deserializing messages
 - **ROS 2 Compatible**: Works with ROS 2 bag files stored in MCAP format
 
@@ -33,63 +33,77 @@ Maven 3.6 or higher, then add `LOCAL=1` to any `make` command.
 make clean package
 ```
 
-This creates a plugin archive in `target/trino-mcap-1.0-SNAPSHOT.jar`.
+This creates the plugin directory `target/trino-mcap-plugin/`, containing the connector and its dependencies.
 
 ### Deploy to Trino
 
-1. Copy the JAR to your Trino plugin directory:
+1. Copy the plugin directory into your Trino installation, on every node:
 ```bash
-mkdir -p /path/to/trino/plugin/mcap
-cp target/trino-mcap-1.0-SNAPSHOT.jar /path/to/trino/plugin/mcap/
+cp -r target/trino-mcap-plugin /path/to/trino/plugin/mcap
 ```
 
-2. Create a catalog configuration file at `/path/to/trino/etc/catalog/mcap.properties`:
+2. Create a catalog configuration file at `/path/to/trino/etc/catalog/mcap.properties`, enabling the
+   storage you want to read from (see below):
 ```properties
 connector.name=mcap
+fs.native-local.enabled=true
+local.location=/data/mcap
 ```
 
 3. Restart Trino
 
-### S3/MinIO Configuration
+### Storage Configuration
 
-To enable S3 or MinIO access, add the following properties to your catalog configuration:
+The connector reads files through Trino's own filesystem support, so it uses the same properties as
+Trino's other connectors. No storage is enabled by default.
 
-```properties
-connector.name=mcap
-
-# S3/MinIO endpoint (required for S3 access)
-mcap.s3.endpoint=http://minio:9000
-
-# AWS region (default: us-east-1)
-mcap.s3.region=us-east-1
-
-# Credentials (optional - uses AWS default credential chain if not specified)
-mcap.s3.access-key=your-access-key
-mcap.s3.secret-key=your-secret-key
-
-# Path-style access (required for MinIO, default: false)
-mcap.s3.path-style-access=true
-```
-
-#### AWS S3 Example
+#### Local files
 
 ```properties
 connector.name=mcap
-mcap.s3.endpoint=https://s3.amazonaws.com
-mcap.s3.region=us-west-2
-# Uses IAM role or environment variables for credentials
+fs.native-local.enabled=true
+local.location=/data/mcap
 ```
 
-#### MinIO Example
+Only files under `local.location` can be read, and they must be available on every Trino node. Set
+`local.location=/` to allow any file the Trino process can read.
+
+#### S3
 
 ```properties
 connector.name=mcap
-mcap.s3.endpoint=http://minio.local:9000
-mcap.s3.region=us-east-1
-mcap.s3.access-key=minioadmin
-mcap.s3.secret-key=minioadmin
-mcap.s3.path-style-access=true
+fs.native-s3.enabled=true
+s3.region=us-west-2
+# Uses the AWS default credential chain unless you set these:
+# s3.aws-access-key=...
+# s3.aws-secret-key=...
 ```
+
+For other S3-compatible storage, also set the endpoint and, usually, path-style access:
+
+```properties
+s3.endpoint=http://storage.example.com:9000
+s3.path-style-access=true
+```
+
+See Trino's [S3 documentation](https://trino.io/docs/current/object-storage/file-system-s3.html) for
+all properties. Azure (`fs.native-azure.enabled`) and Google Cloud Storage (`fs.native-gcs.enabled`)
+are available the same way, but aren't covered by this project's tests.
+
+#### Upgrading from `mcap.s3.*`
+
+The `mcap.s3.*` properties were removed, and a catalog that still has them won't load. Local files
+also need to be enabled now.
+
+| Old | New |
+|---|---|
+| (none) | `fs.native-s3.enabled=true` |
+| `mcap.s3.endpoint` | `s3.endpoint` (leave out for AWS) |
+| `mcap.s3.region` | `s3.region` |
+| `mcap.s3.access-key` | `s3.aws-access-key` |
+| `mcap.s3.secret-key` | `s3.aws-secret-key` |
+| `mcap.s3.path-style-access` | `s3.path-style-access` |
+| (local files always readable) | `fs.native-local.enabled=true` and `local.location` |
 
 ## Usage
 
@@ -107,12 +121,15 @@ SELECT * FROM mcap_metadata('/path/to/robot_log.mcap');
 SELECT * FROM mcap_metadata('s3://my-bucket/logs/robot_log.mcap');
 ```
 
-### Query S3/MinIO Files
+### Paths
 
-```sql
--- Query from S3 or MinIO using s3:// URI scheme
-SELECT * FROM mcap_metadata('s3://my-bucket/logs/robot_log.mcap');
-```
+| Path | Reads |
+|---|---|
+| `/data/mcap/x.mcap` or `file:///data/mcap/x.mcap` | That file on the Trino server. It must be under `local.location` |
+| `local:///x.mcap` | `x.mcap` inside `local.location` |
+| `s3://bucket/x.mcap` | An S3 object |
+
+Relative paths are not supported.
 
 ### Result Schema
 
@@ -195,19 +212,14 @@ src/
 │   │   ├── McapReader.java                 # MCAP file parser
 │   │   ├── McapMetadata.java               # Data model
 │   │   ├── Channel.java                    # Channel data model
-│   │   ├── FileAccessor.java               # File access interface
-│   │   ├── LocalFileAccessor.java          # Local filesystem implementation
-│   │   ├── S3FileAccessor.java             # S3/MinIO implementation
-│   │   ├── S3FileAccessorConfig.java       # S3 configuration
-│   │   ├── CompositeFileAccessor.java      # Routes to Local or S3
-│   │   └── FileAccessorFactory.java        # Creates accessors from config
+│   │   └── McapLocationResolver.java       # Maps PATH arguments to Trino locations
 │   └── resources/
 │       └── META-INF/services/
 │           └── io.trino.spi.Plugin
 ├── test/
 │   ├── java/io/trino/plugin/mcap/
 │   │   ├── TestMcapReader.java
-│   │   └── TestLocalFileAccessor.java
+│   │   └── TestMcapLocationResolver.java
 │   └── resources/mcap/
 │       ├── minimal.mcap
 │       ├── metadata-only.mcap
@@ -221,12 +233,12 @@ src/
 
 ```bash
 make test-unit         # no Docker access needed by the tests themselves
-make test-integration  # starts Trino and MinIO containers
+make test-integration  # starts Trino and S3Mock containers
 make test              # everything
 ```
 
 The integration targets give the build container access to your Docker socket so that
-Testcontainers can start Trino and MinIO. The other targets don't.
+Testcontainers can start Trino and S3Mock. The other targets don't.
 
 ### Generating Test MCAP Files
 

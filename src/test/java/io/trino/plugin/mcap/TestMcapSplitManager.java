@@ -3,12 +3,12 @@ package io.trino.plugin.mcap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.google.common.collect.ImmutableSet;
+import io.trino.spi.connector.Connector;
 import io.trino.spi.connector.ConnectorSplitManager;
 import io.trino.spi.connector.ConnectorSplitSource;
 import io.trino.spi.connector.ConnectorSplitSource.ConnectorSplitBatch;
-import io.trino.spi.function.table.ConnectorTableFunction;
-import java.util.Set;
+import io.trino.testing.TestingConnectorContext;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,13 +19,10 @@ class TestMcapSplitManager {
 
     @BeforeEach
     void setUp() {
-        FileAccessor fileAccessor = new LocalFileAccessor();
-        Set<ConnectorTableFunction> tableFunctions = ImmutableSet.of(
-            new McapMetadataFunction(fileAccessor)
-        );
-        McapConnector connector = new McapConnector(
-            fileAccessor,
-            tableFunctions
+        Connector connector = new McapConnectorFactory().create(
+            "test",
+            Map.of(),
+            new TestingConnectorContext()
         );
         splitManager = connector.getSplitManager();
     }

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static com.google.common.collect.Iterables.getOnlyElement;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TestMcapPlugin
 {
@@ -29,6 +30,31 @@ class TestMcapPlugin
         assertThat(connector).isInstanceOf(McapConnector.class);
 
         connector.shutdown();
+    }
+
+    @Test
+    void testCreateConnectorWithFileSystems()
+    {
+        Connector connector = new McapConnectorFactory().create(
+                "test-catalog",
+                ImmutableMap.of(
+                        "fs.native-local.enabled", "true",
+                        "local.location", "/tmp",
+                        "fs.native-s3.enabled", "true",
+                        "s3.region", "us-east-1"),
+                new TestingConnectorContext());
+
+        connector.shutdown();
+    }
+
+    @Test
+    void testOldS3PropertiesAreRejected()
+    {
+        assertThatThrownBy(() -> new McapConnectorFactory().create(
+                "test-catalog",
+                ImmutableMap.of("mcap.s3.endpoint", "http://localhost:9000"),
+                new TestingConnectorContext()))
+                .hasMessageContaining("mcap.s3.endpoint");
     }
 
     @Test

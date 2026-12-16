@@ -278,6 +278,50 @@ public class TestMcapIntegration {
     }
 
     @Test
+    public void testFileUri() throws SQLException {
+        String path = "file:///test/mcap/minimal.mcap";
+
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement();
+            ResultSet rs = stmt.executeQuery(
+                "SELECT file_path FROM TABLE(system.mcap_metadata(PATH => '" +
+                    path +
+                    "'))"
+            )
+        ) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString("file_path")).isEqualTo(path);
+        }
+    }
+
+    @Test
+    public void testUnreadableLocations() throws SQLException {
+        assertQueryFails("/etc/passwd", "outside local.location");
+        assertQueryFails("s3://bucket/x.mcap", "fs.native-s3.enabled=true");
+    }
+
+    private static void assertQueryFails(String path, String message)
+        throws SQLException {
+        try (
+            Connection conn = trino.createConnection();
+            Statement stmt = conn.createStatement()
+        ) {
+            assertThatThrownBy(() ->
+                stmt
+                    .executeQuery(
+                        "SELECT * FROM TABLE(system.mcap_metadata(PATH => '" +
+                            path +
+                            "'))"
+                    )
+                    .next()
+            )
+                .isInstanceOf(SQLException.class)
+                .hasMessageContaining(message);
+        }
+    }
+
+    @Test
     public void testInvalidMcapFile() throws SQLException {
         String sql =
             "SELECT * FROM TABLE(system.mcap_metadata(PATH => '/test/mcap/invalid-magic.mcap'))";

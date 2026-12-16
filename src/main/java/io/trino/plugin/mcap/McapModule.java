@@ -1,20 +1,20 @@
 package io.trino.plugin.mcap;
 
 import static com.google.inject.multibindings.Multibinder.newSetBinder;
-import static io.airlift.configuration.ConfigBinder.configBinder;
+import static com.google.inject.multibindings.OptionalBinder.newOptionalBinder;
 
 import com.google.inject.Binder;
 import com.google.inject.Module;
 import com.google.inject.Scopes;
 import com.google.inject.multibindings.Multibinder;
-import io.airlift.configuration.ConfigBinder;
+import io.trino.filesystem.local.LocalFileSystemConfig;
 import io.trino.spi.function.table.ConnectorTableFunction;
 
 /**
  * Guice module for the MCAP connector.
  *
  * This module binds all dependencies needed by the connector, including:
- * - Configuration classes (McapConfig)
+ * - The connector and its path handling (McapConnector, McapLocationResolver)
  * - Table functions (McapMetadataFunction)
  *
  * FileSystem support (including S3) is provided by Trino's FileSystemModule,
@@ -31,9 +31,11 @@ public class McapModule implements Module {
 
     @Override
     public void configure(Binder binder) {
+        binder.bind(McapConnector.class).in(Scopes.SINGLETON);
 
-        // Bind McapConfig for S3 configuration properties
-        configBinder(binder).bindConfig(McapConfig.class);
+        // FileSystemModule only binds this when fs.native-local.enabled=true
+        newOptionalBinder(binder, LocalFileSystemConfig.class);
+        binder.bind(McapLocationResolver.class).in(Scopes.SINGLETON);
 
         // Bind table functions using Multibinder
         // This allows multiple table functions to be registered for the connector

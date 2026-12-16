@@ -1,8 +1,5 @@
 package io.trino.plugin.mcap;
 
-import static java.util.Objects.requireNonNull;
-
-import com.google.inject.Inject;
 import com.google.inject.Provider;
 import io.trino.plugin.base.classloader.ClassLoaderSafeConnectorTableFunction;
 import io.trino.spi.function.table.ConnectorTableFunction;
@@ -15,17 +12,10 @@ public class McapMetadataFunctionProvider
     implements Provider<ConnectorTableFunction>
 {
 
-    private final FileAccessor fileAccessor;
-
-    @Inject
-    public McapMetadataFunctionProvider(FileAccessor fileAccessor) {
-        this.fileAccessor = requireNonNull(fileAccessor, "fileAccessor is null");
-    }
-
     @Override
     public ConnectorTableFunction get() {
         return new ClassLoaderSafeConnectorTableFunction(
-            new McapMetadataFunction(fileAccessor),
+            new McapMetadataFunction(),
             getClass().getClassLoader()
         );
     }

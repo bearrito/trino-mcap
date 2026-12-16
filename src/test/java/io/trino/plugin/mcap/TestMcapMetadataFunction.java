@@ -21,7 +21,7 @@ class TestMcapMetadataFunction {
 
     @BeforeEach
     void setUp() {
-        function = new McapMetadataFunction(new LocalFileAccessor());
+        function = new McapMetadataFunction();
     }
 
     @Test
@@ -115,12 +115,5 @@ class TestMcapMetadataFunction {
 
         assertThat(fields.get(6).getName()).hasValue("metadata");
         // metadata is MapType - just verify it's present
-    }
-
-    @Test
-    void testGetFileAccessor() {
-        FileAccessor accessor = function.getFileAccessor();
-        assertThat(accessor).isNotNull();
-        assertThat(accessor).isInstanceOf(LocalFileAccessor.class);
     }
 }
