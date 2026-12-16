@@ -66,7 +66,8 @@ local.location=/data/mcap
 ```
 
 Only files under `local.location` can be read, and they must be available on every Trino node. Symbolic
-links inside it are followed only if they lead to somewhere else inside it. Set `local.location=/` to
+links inside it are followed only if they lead to somewhere else inside it. That check happens before the
+file is opened, so `local.location` must not be writable by untrusted users. Set `local.location=/` to
 allow any file the Trino process can read.
 
 #### S3

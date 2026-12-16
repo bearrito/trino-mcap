@@ -142,7 +142,8 @@ class TestMcapLocationResolver
                     .isInstanceOf(McapException.class)
                     .hasMessageContaining("is a symbolic link to a location outside local.location");
         }
-        assertResolves(resolver, root + "/insidelink/x.mcap", "local:///insidelink/x.mcap");
+        // Links that stay inside are resolved, so Trino opens the checked target
+        assertResolves(resolver, root + "/insidelink/x.mcap", "local:///sub/x.mcap");
         assertResolves(resolver, root + "/sub/missing.mcap", "local:///sub/missing.mcap");
     }
 

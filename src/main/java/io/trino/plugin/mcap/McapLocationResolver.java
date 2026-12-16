@@ -97,24 +97,30 @@ public class McapLocationResolver
         if (relative.toString().isEmpty()) {
             throw new McapException(MCAP_INVALID_PATH, "Cannot read " + path + ": it is the local.location directory, not a file");
         }
-        checkSymbolicLinks(path, realRoot, relative);
-        return Location.of("local:///" + relative);
+        return Location.of("local:///" + checkSymbolicLinks(path, realRoot, relative));
     }
 
     /**
      * The path checks above are textual. Trino's local filesystem follows symbolic links, so a
      * link inside local.location could otherwise expose any file the Trino server can read.
+     *
+     * <p>Returns the path to open, relative to local.location, with links already resolved, so
+     * that replacing a checked directory by a link afterwards does not redirect the read. The
+     * check and the open are still separate steps and Trino cannot open without following
+     * links, so local.location must not be writable by untrusted users.
      */
-    private static void checkSymbolicLinks(String path, Path realRoot, Path relative)
+    private static Path checkSymbolicLinks(String path, Path realRoot, Path relative)
     {
         Path target = realRoot.resolve(relative);
         if (!Files.exists(target)) {
-            return; // reported as "File not found" when it is opened
+            return relative; // reported as "File not found" when it is opened
         }
-        if (!realPath(target).startsWith(realRoot)) {
+        Path realTarget = realPath(target);
+        if (!realTarget.startsWith(realRoot)) {
             throw new McapException(MCAP_INVALID_PATH,
                     "Cannot read " + path + ": it is a symbolic link to a location outside local.location");
         }
+        return realRoot.relativize(realTarget);
     }
 
     private static Path realPath(Path path)
