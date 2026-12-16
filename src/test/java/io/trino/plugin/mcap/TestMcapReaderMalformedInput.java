@@ -91,10 +91,10 @@ class TestMcapReaderMalformedInput
 
         McapMetadata metadata = read(file);
 
-        assertThat(metadata.getChannels()).extracting(Channel::getTopic).containsExactly("/t");
-        assertThat(metadata.getMessageCount()).isEmpty();
-        assertThat(metadata.getStartTimeNs()).isEmpty();
-        assertThat(metadata.getEndTimeNs()).isEmpty();
+        assertThat(metadata.channels()).extracting(Channel::topic).containsExactly("/t");
+        assertThat(metadata.messageCount()).isEmpty();
+        assertThat(metadata.startTimeNs()).isEmpty();
+        assertThat(metadata.endTimeNs()).isEmpty();
     }
 
     @Test
@@ -105,9 +105,9 @@ class TestMcapReaderMalformedInput
 
         McapMetadata metadata = read(file);
 
-        assertThat(metadata.getMessageCount()).hasValue(7);
-        assertThat(metadata.getStartTimeNs()).hasValue(100);
-        assertThat(metadata.getEndTimeNs()).hasValue(200);
+        assertThat(metadata.messageCount()).hasValue(7);
+        assertThat(metadata.startTimeNs()).hasValue(100);
+        assertThat(metadata.endTimeNs()).hasValue(200);
     }
 
     @Test
@@ -118,9 +118,9 @@ class TestMcapReaderMalformedInput
 
         McapMetadata metadata = read(file);
 
-        assertThat(metadata.getMessageCount()).isEmpty();
-        assertThat(metadata.getStartTimeNs()).isEmpty();
-        assertThat(metadata.getEndTimeNs()).hasValue(Long.MAX_VALUE);
+        assertThat(metadata.messageCount()).isEmpty();
+        assertThat(metadata.startTimeNs()).isEmpty();
+        assertThat(metadata.endTimeNs()).hasValue(Long.MAX_VALUE);
     }
 
     @Test
@@ -144,7 +144,7 @@ class TestMcapReaderMalformedInput
                 .metadata("info", Map.of("b", "2"))
                 .build();
 
-        assertThat(read(file).getMetadata().get("info")).containsExactlyInAnyOrderEntriesOf(Map.of("a", "1", "b", "2"));
+        assertThat(read(file).metadata().get("info")).containsExactlyInAnyOrderEntriesOf(Map.of("a", "1", "b", "2"));
     }
 
     @Test
@@ -159,8 +159,8 @@ class TestMcapReaderMalformedInput
 
         McapMetadata metadata = read(file);
 
-        assertThat(metadata.getChannels()).extracting(Channel::getTopic).containsExactly("/a", "/b");
-        assertThat(metadata.getChannels()).extracting(Channel::getSchemaName).containsExactly("", "pkg/Type");
+        assertThat(metadata.channels()).extracting(Channel::topic).containsExactly("/a", "/b");
+        assertThat(metadata.channels()).extracting(Channel::schemaName).containsExactly("", "pkg/Type");
     }
 
     @Test

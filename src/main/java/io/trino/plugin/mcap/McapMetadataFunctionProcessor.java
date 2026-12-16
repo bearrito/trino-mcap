@@ -95,14 +95,14 @@ public class McapMetadataFunctionProcessor
             builders[i] = COLUMN_TYPES.get(i).createBlockBuilder(null, 1);
         }
 
-        VARCHAR.writeSlice(builders[0], Slices.utf8Slice(metadata.getFilePath()));
-        BIGINT.writeLong(builders[1], metadata.getFileSizeBytes());
+        VARCHAR.writeSlice(builders[0], Slices.utf8Slice(metadata.filePath()));
+        BIGINT.writeLong(builders[1], metadata.fileSizeBytes());
         // Statistics are optional in MCAP: without them these are NULL, not made-up values
-        writeOptionalLong(builders[2], metadata.getMessageCount());
-        writeOptionalLong(builders[3], metadata.getStartTimeNs());
-        writeOptionalLong(builders[4], metadata.getEndTimeNs());
-        writeChannelsArray(builders[5], metadata.getChannels());
-        writeMetadataMap(builders[6], metadata.getMetadata());
+        writeOptionalLong(builders[2], metadata.messageCount());
+        writeOptionalLong(builders[3], metadata.startTimeNs());
+        writeOptionalLong(builders[4], metadata.endTimeNs());
+        writeChannelsArray(builders[5], metadata.channels());
+        writeMetadataMap(builders[6], metadata.metadata());
 
         Block[] blocks = new Block[builders.length];
         for (int i = 0; i < builders.length; i++) {
@@ -123,11 +123,11 @@ public class McapMetadataFunctionProcessor
         ((ArrayBlockBuilder) arrayBuilder).buildEntry(elementBuilder -> {
             for (Channel channel : channels) {
                 ((RowBlockBuilder) elementBuilder).buildEntry(fieldBuilders -> {
-                    BIGINT.writeLong(fieldBuilders.get(0), channel.getChannelId());
-                    VARCHAR.writeSlice(fieldBuilders.get(1), Slices.utf8Slice(channel.getTopic()));
-                    VARCHAR.writeSlice(fieldBuilders.get(2), Slices.utf8Slice(channel.getMessageEncoding()));
-                    BIGINT.writeLong(fieldBuilders.get(3), channel.getSchemaId());
-                    VARCHAR.writeSlice(fieldBuilders.get(4), Slices.utf8Slice(channel.getSchemaName()));
+                    BIGINT.writeLong(fieldBuilders.get(0), channel.channelId());
+                    VARCHAR.writeSlice(fieldBuilders.get(1), Slices.utf8Slice(channel.topic()));
+                    VARCHAR.writeSlice(fieldBuilders.get(2), Slices.utf8Slice(channel.messageEncoding()));
+                    BIGINT.writeLong(fieldBuilders.get(3), channel.schemaId());
+                    VARCHAR.writeSlice(fieldBuilders.get(4), Slices.utf8Slice(channel.schemaName()));
                 });
             }
         });

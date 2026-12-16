@@ -98,7 +98,7 @@ public class McapConnector implements Connector {
                     new McapMetadataFunctionProcessor(
                         fileSystemFactory.create(session),
                         locationResolver,
-                        mcapSplit.getPath()
+                        mcapSplit.path()
                     ),
                     classLoader
                 );
@@ -135,7 +135,7 @@ public class McapConnector implements Connector {
             ConnectorTableFunctionHandle function
         ) {
             if (function instanceof McapMetadataFunctionHandle mcapHandle) {
-                return new FixedSplitSource(new McapMetadataFunctionSplit(mcapHandle.getPath()));
+                return new FixedSplitSource(new McapMetadataFunctionSplit(mcapHandle.path()));
             }
             throw new IllegalArgumentException(
                 "Unsupported function handle: " + function

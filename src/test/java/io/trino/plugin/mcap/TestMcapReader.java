@@ -28,10 +28,10 @@ class TestMcapReader
     {
         McapMetadata metadata = readFixture("minimal.mcap");
 
-        assertThat(metadata.getFilePath()).isEqualTo("minimal.mcap");
-        assertThat(metadata.getFileSizeBytes()).isEqualTo(Files.size(TEST_RESOURCES.resolve("minimal.mcap")));
-        assertThat(metadata.getChannels()).isEmpty();
-        assertThat(metadata.getMetadata()).isEmpty();
+        assertThat(metadata.filePath()).isEqualTo("minimal.mcap");
+        assertThat(metadata.fileSizeBytes()).isEqualTo(Files.size(TEST_RESOURCES.resolve("minimal.mcap")));
+        assertThat(metadata.channels()).isEmpty();
+        assertThat(metadata.metadata()).isEmpty();
     }
 
     @Test
@@ -40,8 +40,8 @@ class TestMcapReader
     {
         McapMetadata metadata = readFixture("metadata-only.mcap");
 
-        assertThat(metadata.getMetadata()).containsOnlyKeys("robot_info");
-        assertThat(metadata.getMetadata().get("robot_info"))
+        assertThat(metadata.metadata()).containsOnlyKeys("robot_info");
+        assertThat(metadata.metadata().get("robot_info"))
                 .containsEntry("robot_id", "R2D2")
                 .containsEntry("version", "1.0.0");
     }
@@ -52,10 +52,10 @@ class TestMcapReader
     {
         McapMetadata metadata = readFixture("metadata-multiple.mcap");
 
-        assertThat(metadata.getMetadata()).containsOnlyKeys("robot_info", "session_info", "hardware_config");
-        assertThat(metadata.getMetadata().get("robot_info")).containsEntry("robot_id", "C3PO");
-        assertThat(metadata.getMetadata().get("session_info")).containsEntry("session_id", "session_12345");
-        assertThat(metadata.getMetadata().get("hardware_config")).containsEntry("sensor_count", "5");
+        assertThat(metadata.metadata()).containsOnlyKeys("robot_info", "session_info", "hardware_config");
+        assertThat(metadata.metadata().get("robot_info")).containsEntry("robot_id", "C3PO");
+        assertThat(metadata.metadata().get("session_info")).containsEntry("session_id", "session_12345");
+        assertThat(metadata.metadata().get("hardware_config")).containsEntry("sensor_count", "5");
     }
 
     @Test
@@ -64,15 +64,15 @@ class TestMcapReader
     {
         McapMetadata metadata = readFixture("single-channel.mcap");
 
-        assertThat(metadata.getChannels()).hasSize(1);
-        Channel channel = metadata.getChannels().get(0);
-        assertThat(channel.getTopic()).isEqualTo("/sensors/temperature");
-        assertThat(channel.getMessageEncoding()).isEqualTo("json");
-        assertThat(channel.getSchemaName()).isEqualTo("sensor_msgs/Temperature");
+        assertThat(metadata.channels()).hasSize(1);
+        Channel channel = metadata.channels().get(0);
+        assertThat(channel.topic()).isEqualTo("/sensors/temperature");
+        assertThat(channel.messageEncoding()).isEqualTo("json");
+        assertThat(channel.schemaName()).isEqualTo("sensor_msgs/Temperature");
 
-        assertThat(metadata.getMessageCount()).hasValue(5);
-        assertThat(metadata.getStartTimeNs().getAsLong()).isGreaterThan(0);
-        assertThat(metadata.getEndTimeNs().getAsLong()).isGreaterThan(metadata.getStartTimeNs().getAsLong());
+        assertThat(metadata.messageCount()).hasValue(5);
+        assertThat(metadata.startTimeNs().getAsLong()).isGreaterThan(0);
+        assertThat(metadata.endTimeNs().getAsLong()).isGreaterThan(metadata.startTimeNs().getAsLong());
     }
 
     @Test
@@ -81,11 +81,11 @@ class TestMcapReader
     {
         McapMetadata metadata = readFixture("multi-channel.mcap");
 
-        assertThat(metadata.getChannels())
-                .extracting(Channel::getTopic)
+        assertThat(metadata.channels())
+                .extracting(Channel::topic)
                 .containsExactlyInAnyOrder("/sensors/temperature", "/robot/position", "/robot/status");
-        assertThat(metadata.getMessageCount().getAsLong()).isGreaterThan(0);
-        assertThat(metadata.getMetadata().get("recording_info")).containsEntry("robot_id", "BB8");
+        assertThat(metadata.messageCount().getAsLong()).isGreaterThan(0);
+        assertThat(metadata.metadata().get("recording_info")).containsEntry("robot_id", "BB8");
     }
 
     @Test
@@ -136,9 +136,9 @@ class TestMcapReader
 
         McapMetadata metadata = new McapReader(file, "large.mcap").readMetadata();
 
-        assertThat(metadata.getChannels()).extracting(Channel::getSchemaName).containsExactly("pkg/Type");
-        assertThat(metadata.getMetadata()).isEqualTo(Map.of("info", Map.of("k", "v")));
-        assertThat(metadata.getMessageCount()).hasValue(10);
+        assertThat(metadata.channels()).extracting(Channel::schemaName).containsExactly("pkg/Type");
+        assertThat(metadata.metadata()).isEqualTo(Map.of("info", Map.of("k", "v")));
+        assertThat(metadata.messageCount()).hasValue(10);
         assertThat(file.streamsOpened).hasValue(0);
         assertThat(file.bytesRead.get()).isLessThan(1024);
     }
@@ -158,7 +158,7 @@ class TestMcapReader
 
         McapMetadata metadata = new McapReader(tracking, "unindexed.mcap").readMetadata();
 
-        assertThat(metadata.getMetadata()).isEqualTo(Map.of("info", Map.of("k", "v")));
+        assertThat(metadata.metadata()).isEqualTo(Map.of("info", Map.of("k", "v")));
         assertThat(tracking.streamsOpened).hasValue(1);
     }
 
@@ -191,8 +191,8 @@ class TestMcapReader
 
         McapMetadata metadata = new McapReader(inputFile(builder.build()), "x.mcap").readMetadata();
 
-        assertThat(metadata.getChannels()).extracting(Channel::getTopic).containsExactly("/topic");
-        assertThat(metadata.getMetadata()).isEqualTo(Map.of("m", Map.of("k", "v")));
+        assertThat(metadata.channels()).extracting(Channel::topic).containsExactly("/topic");
+        assertThat(metadata.metadata()).isEqualTo(Map.of("m", Map.of("k", "v")));
     }
 
     @Test
@@ -262,7 +262,7 @@ class TestMcapReader
 
         McapMetadata metadata = new McapReader(inputFile(builder.build()), "x.mcap").readMetadata();
 
-        assertThat(metadata.getMetadata()).containsOnlyKeys("a", "b");
+        assertThat(metadata.metadata()).containsOnlyKeys("a", "b");
     }
 
     @Test
@@ -311,8 +311,8 @@ class TestMcapReader
 
         McapMetadata metadata = new McapReader(tracking, "x.mcap").readMetadata();
 
-        assertThat(metadata.getChannels()).extracting(Channel::getTopic).containsExactly("/t");
-        assertThat(metadata.getMessageCount()).hasValue(3);
+        assertThat(metadata.channels()).extracting(Channel::topic).containsExactly("/t");
+        assertThat(metadata.messageCount()).hasValue(3);
         assertThat(tracking.streamsOpened).hasValue(1);
         assertThat(tracking.bytesRead.get()).isLessThan(64 * 1024);
     }
@@ -348,8 +348,8 @@ class TestMcapReader
 
         McapMetadata metadata = new McapReader(inputFile(file), "x.mcap", 1000).readMetadata();
 
-        assertThat(metadata.getChannels()).hasSize(1);
-        assertThat(metadata.getMetadata()).containsOnlyKeys("m");
+        assertThat(metadata.channels()).hasSize(1);
+        assertThat(metadata.metadata()).containsOnlyKeys("m");
     }
 
     @Test

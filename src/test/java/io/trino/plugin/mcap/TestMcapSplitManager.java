@@ -47,7 +47,7 @@ class TestMcapSplitManager {
         McapMetadataFunctionSplit split = (McapMetadataFunctionSplit) batch
             .getSplits()
             .get(0);
-        assertThat(split.getPath()).isEqualTo(testPath);
+        assertThat(split.path()).isEqualTo(testPath);
     }
 
     @Test

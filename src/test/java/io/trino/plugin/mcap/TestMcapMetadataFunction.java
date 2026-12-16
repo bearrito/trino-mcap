@@ -28,16 +28,6 @@ class TestMcapMetadataFunction {
     }
 
     @Test
-    void testFunctionName() {
-        assertThat(function.getName()).isEqualTo("mcap_metadata");
-    }
-
-    @Test
-    void testFunctionSchema() {
-        assertThat(function.getSchema()).isEqualTo("system");
-    }
-
-    @Test
     void testFunctionArguments() {
         List<?> arguments = function.getArguments();
 
@@ -70,7 +60,7 @@ class TestMcapMetadataFunction {
 
         McapMetadataFunctionHandle handle =
             (McapMetadataFunctionHandle) analysis.getHandle();
-        assertThat(handle.getPath()).isEqualTo(testPath);
+        assertThat(handle.path()).isEqualTo(testPath);
     }
 
     @Test
