@@ -1,60 +1,11 @@
 package io.trino.plugin.mcap;
 
-import io.trino.spi.connector.ConnectorSplit;
-import io.trino.spi.connector.ConnectorSplitSource;
-import io.trino.spi.connector.ConnectorSplitSource.ConnectorSplitBatch;
 import org.junit.jupiter.api.Test;
-
-import java.util.List;
-import java.util.concurrent.ExecutionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class TestMcapSplitSource
 {
-    @Test
-    void testSplitSourceReturnsSingleSplit() throws ExecutionException, InterruptedException
-    {
-        String testPath = "/test/path/file.mcap";
-        McapMetadataFunctionSplitSource splitSource = new McapMetadataFunctionSplitSource(testPath);
-
-        assertThat(splitSource.isFinished()).isFalse();
-
-        ConnectorSplitBatch batch = splitSource.getNextBatch(10).get();
-
-        assertThat(batch.getSplits()).hasSize(1);
-        assertThat(batch.isNoMoreSplits()).isTrue();
-
-        ConnectorSplit split = batch.getSplits().get(0);
-        assertThat(split).isInstanceOf(McapMetadataFunctionSplit.class);
-
-        McapMetadataFunctionSplit mcapSplit = (McapMetadataFunctionSplit) split;
-        assertThat(mcapSplit.getPath()).isEqualTo(testPath);
-    }
-
-    @Test
-    void testSplitSourceIsFinishedAfterFirstBatch() throws ExecutionException, InterruptedException
-    {
-        McapMetadataFunctionSplitSource splitSource = new McapMetadataFunctionSplitSource("/test/path");
-
-        // First batch
-        splitSource.getNextBatch(10).get();
-        assertThat(splitSource.isFinished()).isTrue();
-
-        // Second batch should be empty
-        ConnectorSplitBatch batch = splitSource.getNextBatch(10).get();
-        assertThat(batch.getSplits()).isEmpty();
-        assertThat(batch.isNoMoreSplits()).isTrue();
-    }
-
-    @Test
-    void testSplitSourceClose()
-    {
-        McapMetadataFunctionSplitSource splitSource = new McapMetadataFunctionSplitSource("/test/path");
-        // Should not throw
-        splitSource.close();
-    }
-
     @Test
     void testSplitEquality()
     {

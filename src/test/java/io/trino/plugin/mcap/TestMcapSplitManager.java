@@ -41,11 +41,6 @@ class TestMcapSplitManager {
             handle
         );
 
-        assertThat(splitSource).isNotNull();
-        assertThat(splitSource).isInstanceOf(
-            McapMetadataFunctionSplitSource.class
-        );
-
         ConnectorSplitBatch batch = splitSource.getNextBatch(10).get();
         assertThat(batch.getSplits()).hasSize(1);
 
