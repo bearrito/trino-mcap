@@ -27,6 +27,7 @@ import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -34,11 +35,11 @@ import software.amazon.awssdk.services.s3.S3Client;
 
 /**
  * Runs SQL against a real Trino server with the packaged plugin
- * (target/trino-mcap-plugin) installed, and S3Mock holding copies of the test
- * MCAP files. Run {@code mvn package} first.
+ * (target/trino-mcap-plugin) installed. S3Mock and fake-gcs-server each hold
+ * copies of the test MCAP files. Run {@code mvn package} first.
  *
  * <p>The server has two catalogs: {@code mcap} reads local files under
- * /test/mcap and S3, and {@code mcap_local} reads only local files. Trino's log
+ * /test/mcap, S3 and GCS, and {@code mcap_local} reads only local files. Trino's log
  * is not echoed; {@code trino.getLogs()} returns it when diagnosing a failure.
  */
 @Testcontainers
@@ -59,6 +60,17 @@ class TestMcapQueriesIT
             .withNetwork(network)
             .withNetworkAliases("s3");
 
+    // fake-gcs-server creates a bucket for each directory under /data at startup.
+    // Trino's APPLICATION_DEFAULT auth falls back to no credentials, which it accepts.
+    @Container
+    private static final GenericContainer<?> gcs = new GenericContainer<>(DockerImageName.parse("fsouza/fake-gcs-server:1.56.1"))
+            .withNetwork(network)
+            .withNetworkAliases("gcs")
+            .withExposedPorts(4443)
+            .withCommand("-scheme", "http", "-port", "4443", "-public-host", "gcs:4443", "-external-url", "http://gcs:4443")
+            .withCopyFileToContainer(MountableFile.forHostPath(FIXTURES.toAbsolutePath()), "/data/" + BUCKET)
+            .waitingFor(Wait.forHttp("/storage/v1/b").forPort(4443));
+
     @Container
     private static final GenericContainer<?> trino = new GenericContainer<>(DockerImageName.parse("trinodb/trino:479"))
             .withNetwork(network)
@@ -75,6 +87,9 @@ class TestMcapQueriesIT
                     s3.aws-secret-key=%s
                     s3.path-style-access=true
                     s3.region=us-east-1
+                    fs.native-gcs.enabled=true
+                    gcs.endpoint=http://gcs:4443
+                    gcs.auth-type=APPLICATION_DEFAULT
                     """.formatted(ACCESS_KEY, SECRET_KEY)), "/etc/trino/catalog/mcap.properties")
             .withCopyToContainer(Transferable.of("""
                     connector.name=mcap
@@ -82,7 +97,7 @@ class TestMcapQueriesIT
                     local.location=/test/mcap
                     """), "/etc/trino/catalog/mcap_local.properties")
             .waitingFor(Wait.forLogMessage(".*SERVER STARTED.*", 1).withStartupTimeout(Duration.ofMinutes(5)))
-            .dependsOn(s3);
+            .dependsOn(s3, gcs);
 
     @BeforeAll
     static void uploadFixtures()
@@ -116,6 +131,13 @@ class TestMcapQueriesIT
     }
 
     @Test
+    void testGcsFiles()
+            throws Exception
+    {
+        assertFixtures("gs://" + BUCKET + "/");
+    }
+
+    @Test
     void testFileUri()
             throws Exception
     {
@@ -141,6 +163,8 @@ class TestMcapQueriesIT
     {
         assertQueryFails("mcap", "/test/mcap/nonexistent.mcap", "File not found: /test/mcap/nonexistent.mcap");
         assertQueryFails("mcap", "s3://" + BUCKET + "/nonexistent.mcap", "File not found: s3://" + BUCKET + "/nonexistent.mcap");
+        assertQueryFails("mcap", "gs://" + BUCKET + "/nonexistent.mcap", "File not found: gs://" + BUCKET + "/nonexistent.mcap");
+        assertQueryFails("mcap", "gs://no-such-bucket/minimal.mcap", "File not found: gs://no-such-bucket/minimal.mcap");
     }
 
     @Test
@@ -154,6 +178,7 @@ class TestMcapQueriesIT
     {
         assertQueryFails("mcap_local", "/etc/passwd", "outside local.location");
         assertQueryFails("mcap_local", "s3://" + BUCKET + "/minimal.mcap", "fs.native-s3.enabled=true");
+        assertQueryFails("mcap_local", "gs://" + BUCKET + "/minimal.mcap", "fs.native-gcs.enabled=true");
     }
 
     private static void assertFixtures(String prefix)

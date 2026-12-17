@@ -41,7 +41,9 @@ class TestMcapPlugin
                         "fs.native-local.enabled", "true",
                         "local.location", "/tmp",
                         "fs.native-s3.enabled", "true",
-                        "s3.region", "us-east-1"),
+                        "s3.region", "us-east-1",
+                        "fs.native-gcs.enabled", "true",
+                        "gcs.auth-type", "APPLICATION_DEFAULT"),
                 new TestingConnectorContext());
 
         connector.shutdown();
