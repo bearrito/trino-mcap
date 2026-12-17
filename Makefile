@@ -7,9 +7,9 @@ BUILD_IMAGE ?= maven:3.9-eclipse-temurin-25
 M2_DIR ?= $(HOME)/.m2
 DOCKER_SOCK ?= /var/run/docker.sock
 
-# Test classes that start containers through Testcontainers
-CONTAINER_TESTS = *IT,TestMcapIntegration,TestTrinoDiagnostic
-NON_CONTAINER_TESTS = !*IT,!TestMcapIntegration,!TestTrinoDiagnostic
+# Test classes that start containers through Testcontainers are named *IT
+CONTAINER_TESTS = *IT
+NON_CONTAINER_TESTS = !*IT
 
 ifdef LOCAL
 MVN = mvn

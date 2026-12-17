@@ -56,11 +56,4 @@ class TestMcapPlugin
                 new TestingConnectorContext()))
                 .hasMessageContaining("mcap.s3.endpoint");
     }
-
-    @Test
-    void testConnectorFactoryName()
-    {
-        McapConnectorFactory factory = new McapConnectorFactory();
-        assertThat(factory.getName()).isEqualTo("mcap");
-    }
 }

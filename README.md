@@ -12,7 +12,7 @@ This connector enables SQL-based metadata inspection of MCAP files directly from
 
 ## Features
 
-- **Table Function**: Query MCAP metadata using `mcap_metadata(path)` function
+- **Table Function**: Query MCAP metadata with the `system.mcap_metadata(PATH => ...)` table function
 - **Multiple Storage Backends**: Supports local files, S3 and S3-compatible storage through Trino's filesystem layer
 - **Metadata Extraction**: Read file metadata, channel information, and statistics without deserializing messages
 - **ROS 2 Compatible**: Works with ROS 2 bag files stored in MCAP format
@@ -65,8 +65,10 @@ fs.native-local.enabled=true
 local.location=/data/mcap
 ```
 
-Only files under `local.location` can be read, and they must be available on every Trino node. Set
-`local.location=/` to allow any file the Trino process can read.
+Only files under `local.location` can be read, and they must be available on every Trino node. Symbolic
+links inside it are followed only if they lead to somewhere else inside it. That check happens before the
+file is opened, so `local.location` must not be writable by untrusted users. Set `local.location=/` to
+allow any file the Trino process can read.
 
 #### S3
 
@@ -109,16 +111,18 @@ also need to be enabled now.
 
 ### Basic Query
 
-Query metadata from a local MCAP file:
+Query metadata from a local MCAP file, with `mcap` as the session's catalog:
 
 ```sql
-SELECT * FROM mcap_metadata('/path/to/robot_log.mcap');
+SELECT * FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/robot_log.mcap'));
 ```
+
+From another catalog, qualify the function: `TABLE(mcap.system.mcap_metadata(PATH => '...'))`.
 
 ### Query S3 Files
 
 ```sql
-SELECT * FROM mcap_metadata('s3://my-bucket/logs/robot_log.mcap');
+SELECT * FROM TABLE(system.mcap_metadata(PATH => 's3://my-bucket/logs/robot_log.mcap'));
 ```
 
 ### Paths
@@ -139,9 +143,9 @@ The `mcap_metadata` function returns the following columns:
 |--------|------|-------------|
 | `file_path` | VARCHAR | Full path to the MCAP file |
 | `file_size_bytes` | BIGINT | Size of the file in bytes |
-| `message_count` | BIGINT | Total number of messages in the file |
-| `start_time_ns` | BIGINT | Earliest message timestamp (nanoseconds) |
-| `end_time_ns` | BIGINT | Latest message timestamp (nanoseconds) |
+| `message_count` | BIGINT | Total number of messages in the file, or NULL if the file has no statistics |
+| `start_time_ns` | BIGINT | Earliest message timestamp (nanoseconds), or NULL if the file has no statistics |
+| `end_time_ns` | BIGINT | Latest message timestamp (nanoseconds), or NULL if the file has no statistics |
 | `channels` | ARRAY(ROW) | Array of channel information |
 | `metadata` | MAP(VARCHAR, MAP(VARCHAR, VARCHAR)) | Custom metadata key-value pairs |
 
@@ -154,86 +158,66 @@ Each channel in the `channels` array contains:
 - `message_encoding`: Encoding format, e.g., "cdr", "json" (VARCHAR)
 - `schema_id`: Schema identifier (BIGINT)
 - `schema_name`: Schema/message type name (VARCHAR)
+- `metadata`: The channel's own key/value metadata (MAP(VARCHAR, VARCHAR))
 
 ### Example Queries
 
 #### List all channels in a file
 
 ```sql
-SELECT 
+SELECT
     file_path,
-    channel.topic,
-    channel.schema_name,
-    channel.message_encoding
-FROM mcap_metadata('/data/robot_log.mcap')
-CROSS JOIN UNNEST(channels) AS t(channel);
+    c.topic,
+    c.schema_name,
+    c.message_encoding
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/robot_log.mcap'))
+CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name, channel_metadata);
 ```
 
 #### Get file statistics
 
 ```sql
-SELECT 
+SELECT
     file_path,
     file_size_bytes / 1024 / 1024 AS size_mb,
     message_count,
     (end_time_ns - start_time_ns) / 1e9 AS duration_seconds
-FROM mcap_metadata('s3://bucket/logs/*.mcap');
+FROM TABLE(system.mcap_metadata(PATH => 's3://bucket/logs/robot_log.mcap'));
 ```
 
 #### Query custom metadata
 
 ```sql
-SELECT 
+SELECT
     file_path,
-    metadata['robot_info']['robot_id'] AS robot_id,
-    metadata['session_info']['start_time'] AS session_start
-FROM mcap_metadata('/data/robot_log.mcap');
+    element_at(element_at(metadata, 'robot_info'), 'robot_id') AS robot_id,
+    element_at(element_at(metadata, 'session_info'), 'start_time') AS session_start
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/robot_log.mcap'));
 ```
+
+`element_at` returns NULL for a missing key, where `metadata['robot_info']` would fail the query.
 
 ## Limitations
 
 Current version focuses on metadata reading only:
 
 - **No Message Deserialization**: Does not read or decode message chunk data
-- **Single File**: Each function call processes one file (pattern matching not yet supported)
+- **Single File**: Each function call reads one file; wildcards such as `*.mcap` are not supported
 - **No Predicate Pushdown**: All filtering happens after metadata is read
 
 ## Development
 
 ### Project Structure
 
-```
-src/
-├── main/
-│   ├── java/io/trino/plugin/mcap/
-│   │   ├── McapPlugin.java                 # Plugin entry point
-│   │   ├── McapConnector.java              # Connector implementation
-│   │   ├── McapMetadataFunction.java       # Table function
-│   │   ├── McapReader.java                 # MCAP file parser
-│   │   ├── McapMetadata.java               # Data model
-│   │   ├── Channel.java                    # Channel data model
-│   │   └── McapLocationResolver.java       # Maps PATH arguments to Trino locations
-│   └── resources/
-│       └── META-INF/services/
-│           └── io.trino.spi.Plugin
-├── test/
-│   ├── java/io/trino/plugin/mcap/
-│   │   ├── TestMcapReader.java
-│   │   └── TestMcapLocationResolver.java
-│   └── resources/mcap/
-│       ├── minimal.mcap
-│       ├── metadata-only.mcap
-│       ├── single-channel.mcap
-│       └── multi-channel.mcap
-└── scripts/
-    └── generate_test_mcap_files.py
-```
+The connector's classes are in `src/main/java/io/trino/plugin/mcap/`, its tests in
+`src/test/java/io/trino/plugin/mcap/`, and the MCAP test fixtures in `src/test/resources/mcap/`.
+[ARCHITECTURE.md](ARCHITECTURE.md) describes each class, how a query is executed and how files are read.
 
 ### Running Tests
 
 ```bash
 make test-unit         # no Docker access needed by the tests themselves
-make test-integration  # starts Trino and S3Mock containers
+make test-integration  # builds the plugin, then runs TestMcapQueriesIT against Trino and S3Mock containers
 make test              # everything
 ```
 
@@ -253,23 +237,11 @@ Test files are checked into the repository at `src/test/resources/mcap/`.
 
 ## Future Enhancements
 
-Planned features for future versions:
-
-- **Message Deserialization**: Read and query message chunk data
-- **ROS 2 Schema Support**: Automatic schema mapping for ROS 2 message types
-- **Pattern Matching**: Support for wildcards like `*.mcap`
-- **Predicate Pushdown**: Filter files by timestamp/channel before reading
-- **Catalog Integration**: Automatic MCAP file discovery
+Possible next steps include reading message data and selecting several files with a pattern.
 
 ## Contributing
 
-Contributions are welcome! Please follow the OpenSpec methodology documented in `openspec/`.
-
-To propose a new feature:
-
-1. Review `openspec/project.md` for project conventions
-2. Create a change proposal in `openspec/changes/`
-3. Follow the validation workflow with `openspec validate --strict`
+Contributions are welcome. Run `make test-unit` and `make test-integration` before sending a change.
 
 ## License
 

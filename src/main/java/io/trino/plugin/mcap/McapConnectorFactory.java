@@ -4,7 +4,6 @@ import static java.util.Objects.requireNonNull;
 
 import com.google.inject.Injector;
 import io.airlift.bootstrap.Bootstrap;
-import io.airlift.json.JsonModule;
 import io.trino.filesystem.manager.FileSystemModule;
 import io.trino.plugin.base.ConnectorContextModule;
 import io.trino.plugin.base.jmx.ConnectorObjectNameGeneratorModule;
@@ -17,17 +16,9 @@ import java.util.Map;
 import org.weakref.jmx.guice.MBeanModule;
 
 /**
- * Factory for creating MCAP connector instances.
- *
- * This factory uses Guice Bootstrap/Injector pattern for proper dependency
- * injection and configuration validation, following the standard approach
- * used by official Trino connectors (Hive, Iceberg, Delta Lake).
- *
- * File access goes through Trino's FileSystemModule, so catalogs use the standard
- * filesystem properties (fs.native-s3.enabled, s3.*, fs.native-local.enabled,
- * local.location, and so on).
- *
- * @see <a href="https://trino.io/docs/current/develop/connectors.html">Trino Connector Development</a>
+ * Creates MCAP connectors. File access goes through Trino's FileSystemModule, so
+ * catalogs use the standard filesystem properties (fs.native-s3.enabled, s3.*,
+ * fs.native-local.enabled, local.location, and so on).
  */
 public class McapConnectorFactory implements ConnectorFactory {
 
@@ -58,7 +49,6 @@ public class McapConnectorFactory implements ConnectorFactory {
                     "io.trino.plugin",
                     "trino.plugin"
                 ),
-                new JsonModule(),
                 new ConnectorContextModule(catalogName, context),
                 new FileSystemModule(catalogName, context, false),
                 new McapModule()

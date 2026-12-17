@@ -1,54 +1,26 @@
 package io.trino.plugin.mcap;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
+import static io.airlift.slice.SizeOf.estimatedSizeOf;
+import static io.airlift.slice.SizeOf.instanceSize;
+import static java.util.Objects.requireNonNull;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.trino.spi.connector.ConnectorSplit;
 
-import java.util.Objects;
-
-import static java.util.Objects.requireNonNull;
-
-public class McapMetadataFunctionSplit
+public record McapMetadataFunctionSplit(@JsonProperty("path") String path)
         implements ConnectorSplit
 {
-    private final String path;
+    private static final int INSTANCE_SIZE = instanceSize(McapMetadataFunctionSplit.class);
 
-    @JsonCreator
-    public McapMetadataFunctionSplit(@JsonProperty("path") String path)
+    public McapMetadataFunctionSplit
     {
-        this.path = requireNonNull(path, "path is null");
-    }
-
-    @JsonProperty
-    public String getPath()
-    {
-        return path;
-    }
-
-
-
-    @Override
-    public boolean equals(Object o)
-    {
-        if (this == o) {
-            return true;
-        }
-        if (o == null || getClass() != o.getClass()) {
-            return false;
-        }
-        McapMetadataFunctionSplit that = (McapMetadataFunctionSplit) o;
-        return Objects.equals(path, that.path);
+        requireNonNull(path, "path is null");
     }
 
     @Override
-    public int hashCode()
+    public long getRetainedSizeInBytes()
     {
-        return Objects.hash(path);
-    }
-
-    @Override
-    public String toString()
-    {
-        return "McapMetadataFunctionSplit{path='" + path + "'}";
+        // Required by Trino's memory accounting, e.g. with fault-tolerant execution
+        return INSTANCE_SIZE + estimatedSizeOf(path);
     }
 }

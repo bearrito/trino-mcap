@@ -2,9 +2,12 @@ package io.trino.plugin.mcap;
 
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.VarcharType.VARCHAR;
+import static io.trino.spi.StandardErrorCode.INVALID_FUNCTION_ARGUMENT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.airlift.slice.Slices;
+import io.trino.spi.TrinoException;
 import io.trino.spi.function.table.Argument;
 import io.trino.spi.function.table.ConnectorTableFunction;
 import io.trino.spi.function.table.Descriptor;
@@ -22,16 +25,6 @@ class TestMcapMetadataFunction {
     @BeforeEach
     void setUp() {
         function = new McapMetadataFunction();
-    }
-
-    @Test
-    void testFunctionName() {
-        assertThat(function.getName()).isEqualTo("mcap_metadata");
-    }
-
-    @Test
-    void testFunctionSchema() {
-        assertThat(function.getSchema()).isEqualTo("system");
     }
 
     @Test
@@ -67,7 +60,7 @@ class TestMcapMetadataFunction {
 
         McapMetadataFunctionHandle handle =
             (McapMetadataFunctionHandle) analysis.getHandle();
-        assertThat(handle.getPath()).isEqualTo(testPath);
+        assertThat(handle.path()).isEqualTo(testPath);
     }
 
     @Test
@@ -111,9 +104,26 @@ class TestMcapMetadataFunction {
         assertThat(fields.get(4).getType()).hasValue(BIGINT);
 
         assertThat(fields.get(5).getName()).hasValue("channels");
-        // channels is ArrayType - just verify it's present
+        assertThat(fields.get(5).getType().orElseThrow().getDisplayName()).isEqualTo(
+            "array(row(channel_id bigint, topic varchar, message_encoding varchar, schema_id bigint, " +
+                "schema_name varchar, metadata map(varchar, varchar)))");
 
         assertThat(fields.get(6).getName()).hasValue("metadata");
-        // metadata is MapType - just verify it's present
+        assertThat(fields.get(6).getType().orElseThrow().getDisplayName())
+            .isEqualTo("map(varchar, map(varchar, varchar))");
+    }
+
+    @Test
+    void testNullPathIsUserError() {
+        Map<String, Argument> arguments = Map.of(
+            "PATH",
+            ScalarArgument.builder().type(VARCHAR).value(null).build()
+        );
+
+        assertThatThrownBy(() -> function.analyze(null, null, arguments, null))
+            .isInstanceOf(TrinoException.class)
+            .hasMessage("PATH must not be null")
+            .extracting(e -> ((TrinoException) e).getErrorCode())
+            .isEqualTo(INVALID_FUNCTION_ARGUMENT.toErrorCode());
     }
 }

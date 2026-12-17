@@ -212,16 +212,16 @@ PATH => 's3://bucket-name/path/to/file.mcap'
 -- Extract channels as separate rows
 SELECT c.*
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
-CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name);
+CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name, channel_metadata);
 
 -- Filter specific channels
 SELECT c.topic, c.schema_name
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'))
-CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name)
+CROSS JOIN UNNEST(channels) AS c(channel_id, topic, message_encoding, schema_id, schema_name, channel_metadata)
 WHERE c.topic LIKE '/camera/%';
 
 -- Count channels
-SELECT array_length(channels) AS channel_count
+SELECT cardinality(channels) AS channel_count
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'));
 ```
 
@@ -242,11 +242,7 @@ CROSS JOIN UNNEST(metadata) AS m(m_key, m_value)
 WHERE m_key = 'robot_info';
 
 -- Check if metadata key exists
-SELECT 
-    CASE WHEN map_keys(metadata) @> ARRAY['robot_info'] 
-         THEN 'yes' 
-         ELSE 'no' 
-    END AS has_robot_info
+SELECT contains(map_keys(metadata), 'robot_info') AS has_robot_info
 FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/file.mcap'));
 ```
 
@@ -286,9 +282,10 @@ Each element in the `channels` array has this structure:
 |-------|------|-------------|
 | `channel_id` | BIGINT | Unique channel identifier |
 | `topic` | VARCHAR | Topic name (e.g., "/camera/image") |
-| `message_encoding` | VARCHAR | Encoding format (e.g., "ros2", "cdr") |
+| `message_encoding` | VARCHAR | Encoding format (e.g., "cdr", "json") |
 | `schema_id` | BIGINT | Reference to schema definition |
 | `schema_name` | VARCHAR | Schema/message type name |
+| `metadata` | MAP(VARCHAR, VARCHAR) | The channel's own key/value metadata |
 
 ## Troubleshooting
 

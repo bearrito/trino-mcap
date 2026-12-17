@@ -41,18 +41,13 @@ class TestMcapSplitManager {
             handle
         );
 
-        assertThat(splitSource).isNotNull();
-        assertThat(splitSource).isInstanceOf(
-            McapMetadataFunctionSplitSource.class
-        );
-
         ConnectorSplitBatch batch = splitSource.getNextBatch(10).get();
         assertThat(batch.getSplits()).hasSize(1);
 
         McapMetadataFunctionSplit split = (McapMetadataFunctionSplit) batch
             .getSplits()
             .get(0);
-        assertThat(split.getPath()).isEqualTo(testPath);
+        assertThat(split.path()).isEqualTo(testPath);
     }
 
     @Test

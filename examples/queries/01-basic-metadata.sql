@@ -10,7 +10,7 @@ SELECT
     end_time_ns,
     -- Calculate duration in seconds
     (end_time_ns - start_time_ns) / 1e9 AS duration_seconds
-FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/data.mcap'));
+FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/sample.mcap'));
 
 -- Expected columns:
 -- - file_path: Full path to the MCAP file (VARCHAR)
@@ -23,4 +23,4 @@ FROM TABLE(system.mcap_metadata(PATH => 'file:///path/to/data.mcap'));
 -- Example result:
 -- file_path                  | file_size_bytes | message_count | start_time_ns      | end_time_ns        | duration_seconds
 -- ---------------------------|-----------------|---------------|--------------------|--------------------|-----------------
--- /path/to/data.mcap        | 1048576         | 1000          | 1609459200000000000| 1609459260000000000| 60.0
+-- /data/mcap/sample.mcap    | 1048576         | 1000          | 1609459200000000000| 1609459260000000000| 60.0

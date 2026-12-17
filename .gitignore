@@ -31,3 +31,8 @@ Thumbs.db
 
 # Trino core repository (local reference only)
 /trino/
+
+
+#Claude
+.claude
+docs

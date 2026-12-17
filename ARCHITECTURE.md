@@ -1,1000 +1,142 @@
-# Trino MCAP Connector Architecture
-
-This document describes the architecture and components of the Trino MCAP connector, including detailed descriptions of each Java class and their relationships.
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Component Architecture](#component-architecture)
-- [Core Components](#core-components)
-- [Data Model](#data-model)
-- [File Access Layer](#file-access-layer)
-- [Table Function Implementation](#table-function-implementation)
-- [Class Relationships](#class-relationships)
-
-## Overview
-
-The Trino MCAP connector enables querying MCAP (Modular Container for Arbitrary Protocol) files using SQL through Trino's table function interface. The connector provides read-only access to MCAP file metadata including channels, schemas, and embedded metadata without deserializing message payloads.
-
-## Component Architecture
-
-```mermaid
-graph TB
-    subgraph "Trino SPI"
-        Plugin[Plugin Interface]
-        ConnectorFactory[ConnectorFactory Interface]
-        Connector[Connector Interface]
-        TableFunction[AbstractConnectorTableFunction]
-    end
-    
-    subgraph "Plugin Entry Point"
-        McapPlugin[McapPlugin]
-        McapConnectorFactory[McapConnectorFactory]
-    end
-    
-    subgraph "Connector Core"
-        McapConnector[McapConnector]
-        McapTransactionHandle[McapTransactionHandle]
-    end
-    
-    subgraph "Table Function"
-        McapMetadataFunction[McapMetadataFunction]
-        McapMetadataFunctionHandle[McapMetadataFunctionHandle]
-        McapMetadataFunctionSplit[McapMetadataFunctionSplit]
-        McapMetadataFunctionSplitSource[McapMetadataFunctionSplitSource]
-        McapMetadataFunctionProcessor[McapMetadataFunctionProcessor]
-    end
-    
-    subgraph "Data Processing"
-        McapReader[McapReader]
-        McapLocationResolver[McapLocationResolver]
-        FileSystemModule[Trino FileSystemModule]
-        TrinoFileSystem[Trino TrinoFileSystem]
-    end
-    
-    subgraph "Data Model"
-        McapMetadata[McapMetadata]
-        Channel[Channel]
-        McapException[McapException]
-    end
-    
-    Plugin --> McapPlugin
-    ConnectorFactory --> McapConnectorFactory
-    Connector --> McapConnector
-    TableFunction --> McapMetadataFunction
-    
-    McapPlugin --> McapConnectorFactory
-    McapConnectorFactory --> McapConnector
-    McapConnectorFactory --> FileSystemModule
-    FileSystemModule --> TrinoFileSystem
-    
-    McapConnector --> McapTransactionHandle
-    McapConnector --> McapMetadataFunction
-    McapConnector --> McapMetadataFunctionSplitSource
-    McapConnector --> McapMetadataFunctionProcessor
-    
-    McapMetadataFunction --> McapMetadataFunctionHandle
-    
-    McapMetadataFunctionSplitSource --> McapMetadataFunctionSplit
-    
-    McapMetadataFunctionProcessor --> McapReader
-    McapMetadataFunctionProcessor --> McapLocationResolver
-    McapMetadataFunctionProcessor --> TrinoFileSystem
-    McapMetadataFunctionProcessor --> McapMetadata
-    
-    McapReader --> McapMetadata
-    McapReader --> Channel
-    
-    McapReader -.throws.-> McapException
-    McapLocationResolver -.throws.-> McapException
-    McapMetadataFunctionProcessor -.throws.-> McapException
-    
-    McapMetadata --> Channel
-```
-
-## Core Components
-
-### McapPlugin.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapPlugin.java`
-
-**Purpose:** Entry point for the Trino plugin system. Registers the connector factory with Trino.
-
-**Key Responsibilities:**
-- Implements `io.trino.spi.Plugin`
-- Returns list of connector factories to Trino
-- Loaded via Java ServiceLoader mechanism (META-INF/services)
-
-**Key Methods:**
-- `getConnectorFactories()` - Returns `ImmutableList` containing `McapConnectorFactory`
-
-**Dependencies:** 
-- Uses: `McapConnectorFactory`
-
-**Usage Pattern:**
-```java
-// Loaded automatically by Trino via ServiceLoader
-// Configuration: META-INF/services/io.trino.spi.Plugin
-```
-
----
-
-### McapConnectorFactory.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapConnectorFactory.java`
-
-**Purpose:** Factory for creating MCAP connector instances. Responsible for instantiating the connector with proper configuration.
-
-**Key Responsibilities:**
-- Implements `io.trino.spi.connector.ConnectorFactory`
-- Creates `McapConnector` instances
-- Builds the Guice injector, including Trino's `FileSystemModule` for file access
-- Returns connector name "mcap"
-
-**Key Methods:**
-- `getName()` - Returns "mcap" as the connector identifier
-- `create(String catalogName, Map<String, String> config, ConnectorContext context)` - Creates new connector instance
-
-**Dependencies:**
-- Creates: `McapConnector`
-- Uses: `McapModule`, `FileSystemModule`
-
-**Usage Pattern:**
-```java
-// Called by Trino when catalog is configured with connector.name=mcap
-McapConnector connector = factory.create("mcap", config, context);
-```
-
----
-
-### McapConnector.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapConnector.java`
-
-**Purpose:** Main connector implementation that coordinates all MCAP-specific functionality. Provides metadata, split management, and table functions.
-
-**Key Responsibilities:**
-- Implements `io.trino.spi.connector.Connector`
-- Manages transactions via `McapTransactionHandle`
-- Registers table functions (including `mcap_metadata`)
-- Provides split manager for query execution
-- Creates table function processors
-
-**Key Methods:**
-- `beginTransaction()` - Returns `McapTransactionHandle.INSTANCE`
-- `getMetadata()` - Returns empty metadata implementation
-- `getSplitManager()` - Returns `McapSplitManager` inner class
-- `getTableFunctions()` - Returns set containing `McapMetadataFunction`
-- `getTableFunctionSplitProcessor()` - Creates `McapMetadataFunctionProcessor`
-
-**Inner Classes:**
-- `McapMetadataImpl` - Empty metadata implementation
-- `McapSplitManager` - Handles split generation for table functions
-
-**Dependencies:**
-- Uses: `TrinoFileSystemFactory`, `McapLocationResolver`, `LifeCycleManager`, `McapTransactionHandle`, `McapMetadataFunction`
-- Creates: `McapMetadataFunctionSplitSource`, `McapMetadataFunctionProcessor`
-
-**Usage Pattern:**
-```java
-// Split manager routes table function handles to split sources
-ConnectorSplitSource splits = splitManager.getSplits(transaction, session, functionHandle, ...);
-
-// Connector creates processors for splits
-TableFunctionSplitProcessor processor = connector.getTableFunctionSplitProcessor(session, handle, split, types);
-```
-
----
-
-### McapTransactionHandle.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapTransactionHandle.java`
-
-**Purpose:** Simple transaction handle for MCAP connector. Since MCAP files are read-only, this is a stateless singleton.
-
-**Key Responsibilities:**
-- Implements `io.trino.spi.connector.ConnectorTransactionHandle`
-- Provides singleton instance for all transactions
-- No actual transaction state (read-only operations)
-
-**Implementation:**
-```java
-public enum McapTransactionHandle implements ConnectorTransactionHandle {
-    INSTANCE
-}
-```
-
-**Usage Pattern:**
-```java
-ConnectorTransactionHandle transaction = connector.beginTransaction(...);
-// Always returns McapTransactionHandle.INSTANCE
-```
-
----
-
-## Data Model
-
-### McapMetadata.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapMetadata.java`
-
-**Purpose:** Immutable data class representing parsed MCAP file metadata. Contains all information extracted from an MCAP file.
-
-**Key Fields:**
-- `filePath` (String) - Path to the MCAP file
-- `fileSizeBytes` (long) - Size of file in bytes
-- `messageCount` (long) - Total number of messages in file
-- `startTimeNs` (long) - Earliest message timestamp (nanoseconds)
-- `endTimeNs` (long) - Latest message timestamp (nanoseconds)
-- `channels` (List<Channel>) - List of channels/topics in file
-- `metadata` (Map<String, Map<String, String>>) - Nested metadata maps
-
-**Key Methods:**
-- Constructor with all fields (validation via `requireNonNull`)
-- Getters for all fields
-- `equals()`, `hashCode()`, `toString()` overrides
-
-**Dependencies:**
-- Contains: List of `Channel` objects
-
-**Usage Pattern:**
-```java
-McapMetadata metadata = reader.readMetadata(filePath);
-System.out.println("Messages: " + metadata.getMessageCount());
-for (Channel channel : metadata.getChannels()) {
-    System.out.println("Topic: " + channel.getTopic());
-}
-```
-
----
-
-### Channel.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/Channel.java`
-
-**Purpose:** Immutable data class representing an MCAP channel (similar to ROS topic). Channels define message streams within an MCAP file.
-
-**Key Fields:**
-- `channelId` (int) - Unique channel identifier
-- `topic` (String) - Topic name (e.g., "/camera/image")
-- `messageEncoding` (String) - Encoding of messages (e.g., "ros2", "json")
-- `schemaId` (int) - Reference to schema definition
-- `schemaName` (String) - Name of schema (e.g., "sensor_msgs/Image")
-- `metadata` (Map<String, String>) - Channel-specific metadata
-
-**Key Methods:**
-- Constructor with validation
-- Getters for all fields
-- `equals()`, `hashCode()`, `toString()` overrides
-
-**Usage Pattern:**
-```java
-Channel channel = new Channel(1, "/camera/image", "ros2", 5, "sensor_msgs/Image", metadata);
-System.out.println(channel.getTopic() + " uses schema " + channel.getSchemaName());
-```
-
----
-
-### McapException.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapException.java`
-
-**Purpose:** Custom unchecked exception for MCAP-specific errors. Used throughout the connector for error handling.
-
-**Key Constructors:**
-- `McapException(String message)` - Simple message
-- `McapException(String message, Throwable cause)` - With root cause
-
-**Usage Scenarios:**
-- Invalid MCAP file format
-- File not found or access denied
-- Parsing errors
-- Buffer underflow during binary parsing
-
-**Usage Pattern:**
-```java
-if (!isValidMagic(magic)) {
-    throw new McapException("Invalid MCAP file: incorrect magic bytes");
-}
-
-try {
-    // ... file operations
-} catch (IOException e) {
-    throw new McapException("Failed to read MCAP file: " + path, e);
-}
-```
-
----
-
-## File Access Layer
-
-Files are read through Trino's own filesystem layer (`trino-filesystem` and
-`trino-filesystem-manager`), the same code the Hive, Iceberg and Delta Lake connectors use.
-`McapConnectorFactory` installs `FileSystemModule`, which provides a `TrinoFileSystemFactory` that
-picks a filesystem by URI scheme: local files, S3, Azure or Google Cloud Storage. Each is enabled
-and configured with Trino's standard catalog properties; see the README.
-
-`McapConnector.shutdown()` stops the `LifeCycleManager`, which closes filesystem clients.
-
-### McapLocationResolver.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapLocationResolver.java`
-
-**Purpose:** Converts the function's PATH argument to a Trino `Location`.
-
-Trino's local filesystem treats every path as relative to `local.location`. With a root of `/data`,
-it reads `file:///data/x.mcap` as `/data/data/x.mcap`. So that a path means the file a user would
-expect, plain absolute paths and `file:` URIs are treated as paths on the server and rewritten:
-
-| PATH | `local.location` | Location |
-|------|------------------|----------|
-| `/data/x.mcap` | `/data` | `local:///x.mcap` |
-| `file:///data/x.mcap` | `/data` | `local:///x.mcap` |
-| `/etc/x.mcap` | `/data` | rejected: outside `local.location` |
-| `s3://bucket/x.mcap` | any | unchanged |
-
----
-
-## Table Function Implementation
-
-### McapMetadataFunction.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapMetadataFunction.java`
-
-**Purpose:** Table function that provides SQL access to MCAP metadata via `mcap_metadata(filepath(...))`. Defines the function signature and output schema.
-
-**Key Responsibilities:**
-- Extends `AbstractConnectorTableFunction`
-- Defines function name: "system.mcap_metadata"
-- Declares input argument: PATH (VARCHAR)
-- Defines output schema with complex types (ARRAY, ROW, MAP)
-- Creates `McapMetadataFunctionHandle` during analysis
-
-**Output Schema:**
-```sql
-ROW(
-  file_path VARCHAR,
-  file_size_bytes BIGINT,
-  message_count BIGINT,
-  start_time_ns BIGINT,
-  end_time_ns BIGINT,
-  channels ARRAY(ROW(
-    channel_id BIGINT,
-    topic VARCHAR,
-    message_encoding VARCHAR,
-    schema_id BIGINT,
-    schema_name VARCHAR
-  )),
-  metadata MAP(VARCHAR, MAP(VARCHAR, VARCHAR))
-)
-```
-
-**Key Methods:**
-- Constructor - Defines function signature with `ScalarArgumentSpecification`
-- `analyze()` - Extracts PATH argument, builds output descriptor, creates handle
-  - Parameters: `ConnectorSession`, `ConnectorTransactionHandle`, `Map<String, Argument>`, `ConnectorAccessControl`
-  - Returns: `TableFunctionAnalysis` with handle and return type
-
-**Type Construction:**
-```java
-// Complex nested types
-RowType channelType = RowType.from(ImmutableList.of(...));
-ArrayType channelsType = new ArrayType(channelType);
-MapType innerMapType = new MapType(VARCHAR, VARCHAR, typeOperators);
-MapType metadataType = new MapType(VARCHAR, innerMapType, typeOperators);
-```
-
-**Dependencies:**
-- Creates: `McapMetadataFunctionHandle`
-
-**Usage Pattern:**
-```sql
--- SQL query
-SELECT * FROM TABLE(mcap_metadata(PATH => '/path/to/file.mcap'));
-
--- Results in:
--- 1. analyze() called with PATH argument
--- 2. Returns TableFunctionAnalysis with McapMetadataFunctionHandle
--- 3. Trino creates splits and processors
-```
-
----
-
-### McapMetadataFunctionHandle.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapMetadataFunctionHandle.java`
-
-**Purpose:** Serializable handle carrying state between table function analysis and execution. Contains the file path to process.
-
-**Key Responsibilities:**
-- Implements `ConnectorTableFunctionHandle`
-- JSON serialization via Jackson annotations
-- Immutable state carrier
-- Used to create splits and processors
-
-**Key Fields:**
-- `path` (String) - File path to read
-
-**Key Methods:**
-- Constructor with `@JsonCreator` and `@JsonProperty`
-- `getPath()` - Returns file path
-- `equals()`, `hashCode()`, `toString()` overrides
-
-**Lifecycle:**
-```mermaid
-sequenceDiagram
-    participant SQL as SQL Query
-    participant Function as McapMetadataFunction
-    participant Handle as McapMetadataFunctionHandle
-    participant Split as McapMetadataFunctionSplit
-    participant Processor as McapMetadataFunctionProcessor
-    
-    SQL->>Function: analyze(PATH => '/file.mcap')
-    Function->>Handle: new Handle('/file.mcap')
-    Function-->>SQL: TableFunctionAnalysis(handle)
-    SQL->>Split: Create split from handle
-    Split->>Processor: Process split
-    Processor-->>SQL: Result rows
-```
-
-**Usage Pattern:**
-```java
-// Created during analysis
-McapMetadataFunctionHandle handle = new McapMetadataFunctionHandle(path);
-
-// Later used to create splits
-String path = handle.getPath();
-ConnectorSplit split = new McapMetadataFunctionSplit(path);
-```
-
----
-
-### McapMetadataFunctionSplit.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapMetadataFunctionSplit.java`
-
-**Purpose:** Represents a unit of work for the table function. In this implementation, one split per file (no parallelization within a single file).
-
-**Key Responsibilities:**
-- Implements `ConnectorSplit`
-- JSON serialization support
-- Contains file path to process
-- Trino uses splits for work distribution
-
-**Key Fields:**
-- `path` (String) - File path to read
-
-**Key Methods:**
-- Constructor with Jackson annotations
-- `getPath()` - Returns file path
-- `equals()`, `hashCode()`, `toString()` overrides
-
-**Design Note:**
-- Does NOT override `isRemotelyAccessible()` - method removed in Trino 479 (PR #27063)
-- Does NOT override `getInfo()` - method doesn't exist in Trino 479
-- Splits are not currently parallelized (one split = entire file)
-
-**Usage Pattern:**
-```java
-// Split source creates splits
-ConnectorSplit split = new McapMetadataFunctionSplit(path);
-
-// Split manager distributes to workers
-// Processor reads entire file in one split
-```
-
----
-
-### McapMetadataFunctionSplitSource.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapMetadataFunctionSplitSource.java`
-
-**Purpose:** Provides splits for the table function. Currently returns a single split per file path.
-
-**Key Responsibilities:**
-- Implements `ConnectorSplitSource`
-- Returns one `McapMetadataFunctionSplit` per invocation
-- Marks itself finished after returning the split
-- Non-blocking implementation using `CompletableFuture`
-
-**Key Fields:**
-- `path` (String) - File path to create split for
-- `finished` (boolean) - Tracks whether split has been returned
-
-**Key Methods:**
-- `getNextBatch(int maxSize)` - Returns split or empty batch if finished
-- `isFinished()` - Returns finished status
-- `close()` - No resources to clean up
-
-**State Machine:**
-```mermaid
-stateDiagram-v2
-    [*] --> NotFinished: new SplitSource(path)
-    NotFinished --> Finished: getNextBatch() returns split
-    Finished --> [*]: close()
-    
-    note right of NotFinished
-        finished = false
-        Returns 1 split
-    end note
-    
-    note right of Finished
-        finished = true
-        Returns empty batch
-    end note
-```
-
-**Usage Pattern:**
-```java
-SplitSource source = new McapMetadataFunctionSplitSource(path);
-
-// First call returns split
-CompletableFuture<ConnectorSplitBatch> batch1 = source.getNextBatch(100);
-// batch1 contains [McapMetadataFunctionSplit(path)]
-
-// Second call returns empty
-CompletableFuture<ConnectorSplitBatch> batch2 = source.getNextBatch(100);
-// batch2 contains []
-```
-
----
-
-### McapMetadataFunctionProcessor.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapMetadataFunctionProcessor.java`
-
-**Purpose:** Processes splits and produces Trino Pages containing query results. This is where MCAP files are read and converted to SQL rows.
-
-**Key Responsibilities:**
-- Implements `TableFunctionSplitProcessor`
-- Reads MCAP files using `McapReader`
-- Converts `McapMetadata` to Trino `Page` objects
-- Builds complex nested types (ARRAY<ROW>, MAP<VARCHAR, MAP<VARCHAR, VARCHAR>>)
-- Handles errors and converts to `McapException`
-
-**Key Fields:**
-- `fileSystem` (TrinoFileSystem) - Filesystem for the querying user
-- `locationResolver` (McapLocationResolver) - Maps the path to a Trino `Location`
-- `path` (String) - File path to process
-- `outputTypes` (List<Type>) - Expected output column types
-- `finished` (boolean) - Tracks processing state
-
-**Key Methods:**
-- `process()` - Main processing method
-  - Opens file, reads metadata, builds page
-  - Returns `TableFunctionProcessorState.Processed.produced(page)` or `FINISHED`
-- `buildPage(McapMetadata)` (private) - Converts metadata to Page
-- `writeChannelsArray(BlockBuilder, List<Channel>)` (private) - Writes ARRAY<ROW<...>>
-- `writeMetadataMap(BlockBuilder, Map)` (private) - Writes MAP<VARCHAR, MAP<VARCHAR, VARCHAR>>
-
-**Processing Flow:**
-```mermaid
-sequenceDiagram
-    participant Trino
-    participant Processor as McapMetadataFunctionProcessor
-    participant Resolver as McapLocationResolver
-    participant FS as TrinoFileSystem
-    participant Reader as McapReader
-    participant Metadata as McapMetadata
-    
-    Trino->>Processor: process()
-    Processor->>Resolver: resolve(path)
-    Resolver-->>Processor: Location
-    Processor->>FS: newInputFile(location)
-    FS-->>Processor: TrinoInputFile (length, stream)
-    Processor->>Reader: new McapReader(stream, size)
-    Processor->>Reader: readMetadata(path)
-    Reader-->>Processor: McapMetadata
-    Processor->>Processor: buildPage(metadata)
-    Note over Processor: Build 7 columns:<br/>- Simple: VARCHAR, BIGINT<br/>- Complex: ARRAY, MAP
-    Processor-->>Trino: Processed.produced(page)
-    Trino->>Processor: process()
-    Processor-->>Trino: FINISHED
-```
-
-**Page Building Details:**
-
-The processor builds a Trino Page with 7 columns:
-
-1. **file_path** (VARCHAR) - Simple string write
-2. **file_size_bytes** (BIGINT) - Simple long write
-3. **message_count** (BIGINT) - Simple long write
-4. **start_time_ns** (BIGINT) - Simple long write
-5. **end_time_ns** (BIGINT) - Simple long write
-6. **channels** (ARRAY<ROW<...>>) - Complex nested structure
-7. **metadata** (MAP<VARCHAR, MAP<VARCHAR, VARCHAR>>) - Nested map
-
-**Complex Type Building:**
-
-```java
-// ARRAY<ROW<...>> for channels
-((ArrayBlockBuilder) arrayBuilder).buildEntry(elementBuilder -> {
-    for (Channel channel : channels) {
-        RowBlockBuilder rowBuilder = (RowBlockBuilder) elementBuilder;
-        rowBuilder.buildEntry(fieldBuilders -> {
-            BIGINT.writeLong(fieldBuilders.get(0), channel.getChannelId());
-            VARCHAR.writeSlice(fieldBuilders.get(1), Slices.utf8Slice(channel.getTopic()));
-            // ... more fields
-        });
-    }
-});
-
-// MAP<VARCHAR, MAP<VARCHAR, VARCHAR>> for metadata
-((MapBlockBuilder) mapBuilder).buildEntry((keyBuilder, valueBuilder) -> {
-    for (Map.Entry<String, Map<String, String>> outerEntry : metadata.entrySet()) {
-        VARCHAR.writeSlice(keyBuilder, Slices.utf8Slice(outerEntry.getKey()));
-        ((MapBlockBuilder) valueBuilder).buildEntry((innerKeyBuilder, innerValueBuilder) -> {
-            for (Map.Entry<String, String> innerEntry : outerEntry.getValue().entrySet()) {
-                VARCHAR.writeSlice(innerKeyBuilder, Slices.utf8Slice(innerEntry.getKey()));
-                VARCHAR.writeSlice(innerValueBuilder, Slices.utf8Slice(innerEntry.getValue()));
-            }
-        });
-    }
-});
-```
-
-**Dependencies:**
-- Uses: `TrinoFileSystem`, `McapLocationResolver`, `McapReader`, `McapMetadata`, `Channel`
-- Creates: Trino `Page`, `BlockBuilder` implementations
-
----
-
-### McapReader.java
-
-**Location:** `src/main/java/io/trino/plugin/mcap/McapReader.java`
-
-**Purpose:** Custom binary parser for MCAP file format. Extracts metadata, channels, and statistics without deserializing message payloads.
-
-**Key Responsibilities:**
-- Parses MCAP binary format (little-endian)
-- Validates magic bytes (0x89 'M' 'C' 'A' 'P' '0' '\r' '\n')
-- Reads record opcodes and lengths
-- Processes schemas, channels, metadata, and statistics
-- Handles length-prefixed strings and maps
-- Builds `McapMetadata` from parsed data
-
-**MCAP Format Overview:**
-```
-[Magic: 8 bytes]
-[Records...]
-  [Opcode: 1 byte]
-  [Length: 8 bytes, little-endian]
-  [Data: Length bytes]
-[Footer: Magic + CRC]
-```
-
-**Supported Opcodes:**
-- `OP_HEADER` (0x01) - File header
-- `OP_SCHEMA` (0x03) - Schema definition
-- `OP_CHANNEL` (0x04) - Channel definition
-- `OP_METADATA` (0x0C) - Metadata record
-- `OP_STATISTICS` (0x0B) - File statistics (message counts, timestamps)
-- `OP_DATA_END` (0x0F) - End of data section (continue reading!)
-- `OP_FOOTER` (0x02) - File footer
-
-**Key Fields:**
-- `inputStream` (InputStream) - File input stream
-- `fileSize` (long) - Total file size
-- `schemas` (Map<Integer, Schema>) - Schema cache
-- `channels` (Map<Integer, Channel>) - Channel cache
-- `metadata` (Map<String, Map<String, String>>) - Parsed metadata
-- `messageCount`, `startTimeNs`, `endTimeNs` - Statistics
-
-**Key Methods:**
-- `readMetadata(String filePath)` - Main entry point, returns `McapMetadata`
-- `readRecord()` (private) - Reads opcode + length + data
-- `processSchema(byte[] data)` (private) - Parses schema record
-- `processChannel(byte[] data)` (private) - Parses channel record
-- `processMetadata(byte[] data)` (private) - Parses metadata record
-- `processStatistics(byte[] data)` (private) - Parses statistics record
-- `readString(ByteBuffer)` (private) - Reads length-prefixed UTF-8 string
-- `readMetadataMap(ByteBuffer)` (private) - Reads length-prefixed map
-
-**Critical Implementation Details:**
-
-1. **Magic Byte Validation:**
-```java
-byte[] magic = new byte[8];
-inputStream.read(magic);
-if (!isValidMagic(magic)) {
-    throw new McapException("Invalid MCAP file: incorrect magic bytes");
-}
-```
-
-2. **Record Reading:**
-```java
-// Little-endian format
-byte opcode = (byte) inputStream.read();
-byte[] lengthBytes = new byte[8];
-inputStream.read(lengthBytes);
-long recordLength = ByteBuffer.wrap(lengthBytes)
-    .order(ByteOrder.LITTLE_ENDIAN)
-    .getLong();
-```
-
-3. **Length-Prefixed Strings:**
-```java
-int length = buffer.getInt();  // 4 bytes, little-endian
-byte[] bytes = new byte[length];
-buffer.get(bytes);
-return new String(bytes, StandardCharsets.UTF_8);
-```
-
-4. **Length-Prefixed Maps (NOT count-prefixed):**
-```java
-// CRITICAL: Maps are length-prefixed, not count-prefixed!
-int mapLength = buffer.getInt();  // Total bytes, not entry count
-int endPosition = startPosition + mapLength;
-
-while (buffer.position() < endPosition) {
-    String key = readString(buffer);
-    String value = readString(buffer);
-    map.put(key, value);
-}
-```
-
-5. **Summary Section After DATA_END:**
-```java
-case OP_DATA_END:
-    // DO NOT return here! Summary section follows.
-    break;  // Continue reading
-```
-
-**Parsing Workflow:**
-```mermaid
-flowchart TD
-    Start[Start] --> ValidateMagic{Valid Magic?}
-    ValidateMagic -->|No| Error[Throw McapException]
-    ValidateMagic -->|Yes| ReadRecord[Read Next Record]
-    
-    ReadRecord --> CheckOpcode{Opcode?}
-    
-    CheckOpcode -->|SCHEMA| ProcessSchema[Process Schema<br/>Store in schemas map]
-    CheckOpcode -->|CHANNEL| ProcessChannel[Process Channel<br/>Lookup schema name<br/>Store in channels map]
-    CheckOpcode -->|METADATA| ProcessMetadata[Process Metadata<br/>Store in metadata map]
-    CheckOpcode -->|STATISTICS| ProcessStats[Process Statistics<br/>Extract counts, timestamps]
-    CheckOpcode -->|DATA_END| DataEnd[Mark data section end<br/>Continue reading]
-    CheckOpcode -->|FOOTER| BuildResult[Build McapMetadata]
-    CheckOpcode -->|Other| Skip[Skip record]
-    
-    ProcessSchema --> ReadRecord
-    ProcessChannel --> ReadRecord
-    ProcessMetadata --> ReadRecord
-    ProcessStats --> ReadRecord
-    DataEnd --> ReadRecord
-    Skip --> ReadRecord
-    
-    BuildResult --> Return[Return McapMetadata]
-    Return --> End[End]
-    
-    ReadRecord -->|EOF before footer| Truncated[Throw McapException]
-```
-
-**Inner Classes:**
-- `Record` - Holds opcode + data bytes
-- `Schema` - Temporary schema storage (id, name, encoding, data)
-
-**Dependencies:**
-- Uses: an `InputStream` and the file size, supplied by the caller
-- Creates: `McapMetadata`, `Channel`
-- Throws: `McapException` on parsing errors
-
-**Usage Pattern:**
-```java
-TrinoInputFile inputFile = fileSystem.newInputFile(location);
-long fileSize = inputFile.length();
-InputStream inputStream = inputFile.newStream();
-
-McapReader reader = new McapReader(inputStream, fileSize);
-McapMetadata metadata = reader.readMetadata(path);
-
-System.out.println("Channels: " + metadata.getChannels().size());
-System.out.println("Messages: " + metadata.getMessageCount());
-```
-
----
-
-## Class Relationships
-
-### Dependency Graph
-
-```mermaid
-graph LR
-    subgraph "Layer 1: Entry Point"
-        McapPlugin
-    end
-    
-    subgraph "Layer 2: Factory"
-        McapConnectorFactory
-        FileSystemModule
-    end
-    
-    subgraph "Layer 3: Connector Core"
-        McapConnector
-        McapTransactionHandle
-        McapMetadataFunction
-    end
-    
-    subgraph "Layer 4: Execution"
-        McapMetadataFunctionHandle
-        McapMetadataFunctionSplitSource
-        McapMetadataFunctionSplit
-        McapMetadataFunctionProcessor
-    end
-    
-    subgraph "Layer 5: Data Processing"
-        McapReader
-        McapLocationResolver
-        TrinoFileSystem
-    end
-    
-    subgraph "Layer 6: Data Model"
-        McapMetadata
-        Channel
-        McapException
-    end
-    
-    McapPlugin --> McapConnectorFactory
-    McapConnectorFactory --> McapConnector
-    McapConnectorFactory --> FileSystemModule
-    FileSystemModule --> TrinoFileSystem
-    
-    McapConnector --> McapTransactionHandle
-    McapConnector --> McapMetadataFunction
-    McapConnector --> McapMetadataFunctionSplitSource
-    McapConnector --> McapMetadataFunctionProcessor
-    
-    McapMetadataFunction --> McapMetadataFunctionHandle
-    
-    McapMetadataFunctionSplitSource --> McapMetadataFunctionSplit
-    
-    McapMetadataFunctionProcessor --> McapLocationResolver
-    McapMetadataFunctionProcessor --> TrinoFileSystem
-    McapMetadataFunctionProcessor --> McapReader
-    McapMetadataFunctionProcessor --> McapMetadata
-    
-    McapReader --> McapMetadata
-    McapReader --> Channel
-    McapReader --> McapException
-    
-    McapLocationResolver --> McapException
-    
-    McapMetadata --> Channel
-```
-
-### Query Execution Flow
-
-```mermaid
-sequenceDiagram
-    participant User as SQL Client
-    participant Trino as Trino Engine
-    participant Function as McapMetadataFunction
-    participant Connector as McapConnector
-    participant SplitSource as McapMetadataFunctionSplitSource
-    participant Processor as McapMetadataFunctionProcessor
-    participant Reader as McapReader
-    participant File as TrinoFileSystem
-    
-    User->>Trino: SELECT * FROM TABLE(mcap_metadata(PATH => '/file.mcap'))
-    
-    Note over Trino,Function: Analysis Phase
-    Trino->>Function: analyze(session, transaction, arguments, accessControl)
-    Function->>Function: Extract PATH argument
-    Function->>Function: Define output schema (7 columns)
-    Function->>Function: Create McapMetadataFunctionHandle
-    Function-->>Trino: TableFunctionAnalysis(handle, returnedType)
-    
-    Note over Trino,Connector: Split Generation Phase
-    Trino->>Connector: getSplitManager()
-    Connector-->>Trino: McapSplitManager
-    Trino->>Connector: getSplits(transaction, session, handle, ...)
-    Connector->>SplitSource: new McapMetadataFunctionSplitSource(path)
-    Connector-->>Trino: SplitSource
-    Trino->>SplitSource: getNextBatch(maxSize)
-    SplitSource->>SplitSource: Create McapMetadataFunctionSplit(path)
-    SplitSource-->>Trino: ConnectorSplitBatch([split])
-    
-    Note over Trino,Processor: Execution Phase
-    Trino->>Connector: getTableFunctionSplitProcessor(session, handle, split, outputTypes)
-    Connector->>Processor: new McapMetadataFunctionProcessor(fileSystem, locationResolver, path)
-    Connector-->>Trino: Processor
-    
-    Trino->>Processor: process()
-    Processor->>File: newInputFile(location)
-    File-->>Processor: TrinoInputFile (length, stream)
-    Processor->>Reader: new McapReader(stream, size)
-    Processor->>Reader: readMetadata(path)
-    
-    Note over Reader,File: MCAP Parsing
-    Reader->>File: Read magic bytes
-    loop For each record
-        Reader->>File: Read opcode + length + data
-        Reader->>Reader: Process record (schema/channel/metadata/statistics)
-    end
-    Reader->>Reader: Build McapMetadata
-    Reader-->>Processor: McapMetadata
-    
-    Processor->>Processor: buildPage(metadata)
-    Note over Processor: Build 7 columns:<br/>- Simple types (VARCHAR, BIGINT)<br/>- Complex types (ARRAY<ROW>, MAP)
-    Processor-->>Trino: Processed.produced(page)
-    
-    Trino->>Processor: process()
-    Processor-->>Trino: FINISHED
-    
-    Note over Trino,User: Result Rendering
-    Trino-->>User: Result rows
-```
-
-### Type System Flow
-
-```mermaid
-flowchart TD
-    subgraph "MCAP File"
-        MCAP[MCAP Binary Format]
-    end
-    
-    subgraph "Java Objects"
-        McapMetadata[McapMetadata<br/>- filePath: String<br/>- messageCount: long<br/>- channels: List&lt;Channel&gt;<br/>- metadata: Map&lt;String, Map&lt;String, String&gt;&gt;]
-        Channel[Channel<br/>- channelId: int<br/>- topic: String<br/>- schemaName: String]
-    end
-    
-    subgraph "Trino Types"
-        Descriptor[Descriptor<br/>7 fields with Type objects]
-        Types[Types:<br/>- VARCHAR<br/>- BIGINT<br/>- ArrayType&lt;RowType&gt;<br/>- MapType&lt;VARCHAR, MapType&gt;]
-    end
-    
-    subgraph "Trino Blocks"
-        Builders[BlockBuilders:<br/>- VarcharBlockBuilder<br/>- LongBlockBuilder<br/>- ArrayBlockBuilder<br/>- MapBlockBuilder]
-        Page[Page<br/>7 blocks, 1 row]
-    end
-    
-    subgraph "SQL Result"
-        ResultSet[SQL ResultSet<br/>7 columns]
-    end
-    
-    MCAP -->|McapReader| McapMetadata
-    McapMetadata -->|contains| Channel
-    
-    McapMetadata -->|analyzed by| Descriptor
-    Descriptor -->|uses| Types
-    
-    Types -->|create| Builders
-    McapMetadata -->|written to| Builders
-    Channel -->|written to| Builders
-    Builders -->|build| Page
-    
-    Page -->|rendered as| ResultSet
-```
-
----
-
-## Summary
-
-The Trino MCAP connector follows a clean layered architecture:
-
-1. **Entry Point Layer** - Plugin registration with Trino
-2. **Factory Layer** - Connector instantiation and dependency injection
-3. **Connector Core** - Transaction handling, function registration
-4. **Execution Layer** - Table function implementation (analyze → split → process)
-5. **Data Processing Layer** - Binary parsing and file I/O
-6. **Data Model Layer** - Immutable data classes and exceptions
-
-**Key Design Patterns:**
-
-- **Factory Pattern** - `McapConnectorFactory` creates connector instances
-- **Strategy Pattern** - `TrinoFileSystem` enables multiple storage backends
-- **Immutable Data** - All data model classes are immutable
-- **Builder Pattern** - Trino's BlockBuilder API for constructing complex types
-- **State Machine** - Split source and processor track processing state
-
-**Extension Points:**
-
-1. Add message deserialization functions (future enhancement)
-2. Add filtering/projection pushdown (future enhancement)
-3. Add split parallelization for large files (future enhancement)
-
-**Testing Strategy:**
-
-- Unit tests for `McapReader` with generated test files
-- Unit tests for `McapLocationResolver` path handling
-- Integration tests against a real Trino server, reading local files and S3 (S3Mock), with Testcontainers
+# Architecture
+
+## Purpose and layout
+
+trino-mcap is a Trino connector that exposes one table function, `system.mcap_metadata(PATH => ...)`.
+It reads the summary of one [MCAP](https://mcap.dev/spec) file (channels, schemas, statistics and
+metadata records) and returns it as a single row. It never reads or decodes message data, and the
+connector has no tables of its own.
+
+All classes are in `io.trino.plugin.mcap`:
+
+| Class | Role |
+|---|---|
+| `McapPlugin` | Plugin entry point; registers the connector factory |
+| `McapConnectorFactory` | Bootstraps a catalog with Guice: JMX, Trino's `FileSystemModule` and `McapModule` |
+| `McapModule` | Binds the connector and `McapLocationResolver` |
+| `McapConnector` | Provides the table function, the split manager and the function provider |
+| `McapMetadataFunction` | Analyzes the `PATH` argument and defines the output schema |
+| `McapMetadataFunctionHandle`, `McapMetadataFunctionSplit` | Records carrying the path from the coordinator to the worker as JSON |
+| `McapMetadataFunctionProcessor` | Opens the file on the worker, runs the reader and builds the one-row page |
+| `McapLocationResolver` | Turns the `PATH` argument into a Trino `Location`, confining local paths |
+| `McapReader` | Parses the parts of the MCAP file it needs, treating the file as untrusted |
+| `McapMetadata`, `Channel` | What the reader returns |
+| `McapErrorCode`, `McapException` | Error codes and the exception that carries them |
+| `McapTransactionHandle` | The single, stateless transaction handle |
+
+## Request path
+
+1. **Analysis (coordinator).** `McapMetadataFunction.analyze` takes the `PATH` argument, rejects
+   NULL with `INVALID_FUNCTION_ARGUMENT`, and returns a `McapMetadataFunctionHandle(path)` with the
+   fixed seven-column descriptor. The path is not resolved or opened here.
+2. **Splits (coordinator).** The split manager returns a `FixedSplitSource` holding a single
+   `McapMetadataFunctionSplit(path)`. The split reports `getRetainedSizeInBytes()` for Trino's memory
+   accounting.
+3. **Processing (worker).** The function provider checks the handle type and returns a processor
+   provider, which checks the split type and creates a `McapMetadataFunctionProcessor` with a
+   filesystem for the session. On its first `process()` call the processor resolves the path,
+   opens the file, runs `McapReader.readMetadata()` and produces one page; the next call reports
+   that it has finished.
+
+The output columns are `file_path`, `file_size_bytes`, `message_count`, `start_time_ns`,
+`end_time_ns`, `channels ARRAY(ROW(channel_id, topic, message_encoding, schema_id, schema_name, metadata MAP(VARCHAR, VARCHAR)))`
+and `metadata MAP(VARCHAR, MAP(VARCHAR, VARCHAR))`. `McapMetadataFunction` defines them once, as
+static constants, and the processor builds its blocks from the same list.
+
+**Class loaders.** Trino calls into the plugin from threads whose context class loader is the
+engine's. Libraries that load classes lazily, such as the AWS SDK, need the plugin's class
+loader, so every entry point is wrapped with a `ClassLoaderSafe*` class from the plugin toolkit:
+`ClassLoaderSafeConnectorTableFunction`, `ClassLoaderSafeConnectorSplitManager`,
+`ClassLoaderSafeTableFunctionProcessorProvider` and `ClassLoaderSafeTableFunctionSplitProcessor`.
+The factory also bootstraps Guice inside a `ThreadContextClassLoader`.
+
+## Storage
+
+Files are read through Trino's filesystem library (`trino-filesystem`, `trino-filesystem-manager`),
+so a catalog uses Trino's standard properties: `fs.native-local.enabled` and `local.location`,
+`fs.native-s3.enabled` and `s3.*`, and likewise for Azure and GCS. Nothing is enabled by default.
+Bootstrap is strict, so an unknown property, including the removed `mcap.s3.*` ones, stops the
+catalog from loading.
+
+`McapLocationResolver` maps the `PATH` argument to a `Location`:
+
+- A plain absolute path, or a `file:` URI, names a file on the Trino server. It must be under
+  `local.location`, through either its own spelling or its real path, and is rewritten to
+  `local:///<path relative to local.location>`. This is needed because Trino's local filesystem
+  treats every path as relative to `local.location`.
+- A `local:` URI is already relative to `local.location`; it may not be absolute or climb out
+  with `..`.
+- `file:` and `local:` URIs with a host, the `local.location` directory itself, and paths the JDK
+  cannot represent (for example ones containing NUL) are rejected as `MCAP_INVALID_PATH`.
+- Any other scheme, such as `s3://`, passes through unchanged. If no filesystem is enabled for it,
+  the processor reports `MCAP_FILESYSTEM_NOT_ENABLED` with a hint such as
+  `fs.native-s3.enabled=true`.
+- **Symbolic links.** For local paths that exist, the resolver resolves the real path and
+  requires it to stay under the real `local.location`. It returns that resolved path, so a link
+  swapped in after the check does not redirect the read. Checking and opening are still separate
+  steps, so `local.location` must not be writable by untrusted users.
+
+## Read strategy
+
+`McapReader` follows the layout the MCAP spec defines instead of scanning the file, so on object
+storage a read is a handful of ranged requests whatever the file's size:
+
+1. Check the opening magic, then read the footer and closing magic from the tail of the file.
+   The footer gives `summary_start` and `summary_offset_start`.
+2. **With summary offsets**, read the offset records, then only the schema, channel, statistics
+   and metadata index groups. The chunk and attachment indexes, which make up most of a large
+   summary, are never read.
+3. **Without summary offsets**, read the summary in one request if it is at most 1 MiB; otherwise
+   stream it and buffer only the records listed in step 2.
+4. Read each metadata record through its metadata index, checking that the index points at exactly
+   one metadata record. Indexes repeated at the same offset are read once.
+5. **Fallback scan.** If the file has no summary, or the summary lists fewer channels or metadata
+   indexes than the statistics count (or, without statistics, lacks either), the reader scans the
+   data section and skips everything except schema, channel, metadata and statistics records.
+   Chunks are never decompressed, so a file with chunks but no summary, or with chunks and a
+   summary missing channels, is reported as `MCAP_UNSUPPORTED_FILE` rather than returning an
+   incomplete channel list.
+
+Schema names are joined to channels by schema ID, with an empty string when the schema is absent.
+Metadata records with the same name are merged.
+
+## Reliability guarantees
+
+- **Bounds-checked parsing.** Every length and offset read from the file is checked against the
+  bytes that actually exist (the record, the section or the file) before anything is allocated or
+  skipped. Comparisons avoid overflow, and invalid UTF-8 is rejected. A malformed file fails with
+  `MCAP_CORRUPT_FILE` instead of exhausting memory.
+- **Per-read cap.** No single buffered read (a record, a summary group or a summary) may exceed
+  `MAX_RECORD_BYTES` (64 MiB).
+- **Retained-bytes budget.** The channel, schema-name and metadata text kept for one file is
+  limited to `DEFAULT_MAX_RETAINED_BYTES` (64 MiB, approximately, counted in characters). A larger
+  file fails with `MCAP_UNSUPPORTED_FILE`.
+- **Error codes.** `McapErrorCode` classifies problems with the request as `USER_ERROR`:
+  `MCAP_FILE_NOT_FOUND`, `MCAP_INVALID_PATH`, `MCAP_FILESYSTEM_NOT_ENABLED`, `MCAP_CORRUPT_FILE` and
+  `MCAP_UNSUPPORTED_FILE`. Storage failures, meaning other `IOException`s, are `EXTERNAL`
+  (`MCAP_FILESYSTEM_ERROR`). Messages name the path.
+- **Statistics.** `message_count`, `start_time_ns` and `end_time_ns` are NULL when the file has no
+  statistics record, and also when a value is 2^63 or more, which does not fit in a BIGINT.
+- Inputs and streams are closed whether a read succeeds or fails.
+
+## Testing
+
+`make test-unit` runs the tests that need no Docker; `make test-integration` builds the plugin and
+runs the `*IT` classes, which start containers.
+
+- **Unit tests.** `TestMcapReader` reads the fixture files in `src/test/resources/mcap` (generated
+  by `scripts/generate_test_mcap_files.py`) and checks that they are read from the summary without a
+  scan. `TestMcapReaderMalformedInput` covers corrupt and unusual files. `TestMcapLocationResolver`
+  covers path rules and symbolic links. `TestMcapMetadataFunctionProcessor`, `TestMcapConnector`,
+  `TestMcapSplitManager`, `TestMcapPlugin`, `TestMcapMetadataFunction` and
+  `TestMcapJsonSerialization` cover error mapping, class-loader wrapping, catalog configuration and
+  JSON round trips of the handle and split.
+- **Crafted files.** `McapFileBuilder` writes MCAP files byte by byte, including malformed ones,
+  and serves them from memory. `TrackingInputFile` records which reads a test makes and that
+  everything opened is closed.
+- **Integration.** `TestMcapQueriesIT` starts one `trinodb/trino:479` container with the packaged
+  plugin and one S3Mock container. Trino has two catalogs: `mcap` (local files and S3) and
+  `mcap_local` (local files only). The tests run SQL over JDBC to check fixture values read from
+  local files and from S3, `file:` URIs, missing files, paths outside `local.location`, invalid
+  files, the hint for a filesystem that is not enabled, and function resolution in the `system`
+  schema.
