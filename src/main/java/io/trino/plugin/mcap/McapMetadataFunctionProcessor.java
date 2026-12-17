@@ -80,13 +80,25 @@ public class McapMetadataFunctionProcessor
             if (e.getMessage() != null && e.getMessage().startsWith("No factory for location")) {
                 throw new McapException(
                     MCAP_FILESYSTEM_NOT_ENABLED,
-                    "Cannot read " + path + ": no filesystem is enabled for this location. " +
-                        "Enable it in the catalog properties, for example fs.native-s3.enabled=true",
+                    "Cannot read " + path + ": no filesystem is enabled for this location. " + enableHint(location),
                     e
                 );
             }
             throw new McapException(MCAP_INVALID_PATH, "Invalid path '" + path + "': " + e.getMessage(), e);
         }
+    }
+
+    private static String enableHint(Location location) {
+        String property = switch (location.scheme().orElse("")) {
+            case "s3", "s3a", "s3n" -> "fs.native-s3.enabled";
+            case "gs" -> "fs.native-gcs.enabled";
+            case "abfs", "abfss", "wasb", "wasbs" -> "fs.native-azure.enabled";
+            default -> null;
+        };
+        if (property == null) {
+            return "Enable its filesystem in the catalog properties";
+        }
+        return "Set " + property + "=true in the catalog properties";
     }
 
     private static Page buildPage(McapMetadata metadata) {

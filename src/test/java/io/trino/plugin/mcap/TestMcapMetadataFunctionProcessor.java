@@ -101,11 +101,19 @@ class TestMcapMetadataFunctionProcessor
             }
         };
 
-        assertThatThrownBy(() -> new McapMetadataFunctionProcessor(fileSystem, RESOLVER, "s3://bucket/x.mcap").process())
-                .isInstanceOf(McapException.class)
-                .hasMessageContaining("fs.native-s3.enabled=true")
-                .extracting(e -> ((McapException) e).getErrorCode())
-                .isEqualTo(McapErrorCode.MCAP_FILESYSTEM_NOT_ENABLED.toErrorCode());
+        Map<String, String> hints = Map.of(
+                "s3://bucket/x.mcap", "Set fs.native-s3.enabled=true",
+                "s3a://bucket/x.mcap", "Set fs.native-s3.enabled=true",
+                "gs://bucket/x.mcap", "Set fs.native-gcs.enabled=true",
+                "abfs://c@acct.dfs.core.windows.net/x.mcap", "Set fs.native-azure.enabled=true",
+                "alluxio://host/x.mcap", "Enable its filesystem in the catalog properties");
+        hints.forEach((path, hint) ->
+                assertThatThrownBy(() -> new McapMetadataFunctionProcessor(fileSystem, RESOLVER, path).process())
+                        .as(path)
+                        .isInstanceOf(McapException.class)
+                        .hasMessageContaining(hint)
+                        .extracting(e -> ((McapException) e).getErrorCode())
+                        .isEqualTo(McapErrorCode.MCAP_FILESYSTEM_NOT_ENABLED.toErrorCode()));
     }
 
     @Test
