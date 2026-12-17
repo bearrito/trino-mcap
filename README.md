@@ -8,12 +8,12 @@ This connector enables SQL-based metadata inspection of MCAP files directly from
 - Discover available channels/topics in MCAP files
 - Understand message types and schemas
 - Check file statistics before running expensive queries
-- Catalog MCAP files across local and S3 storage
+- Catalog MCAP files across local, S3 and Google Cloud Storage
 
 ## Features
 
 - **Table Function**: Query MCAP metadata with the `system.mcap_metadata(PATH => ...)` table function
-- **Multiple Storage Backends**: Supports local files, S3 and S3-compatible storage through Trino's filesystem layer
+- **Multiple Storage Backends**: Supports local files, S3, S3-compatible storage and Google Cloud Storage through Trino's filesystem layer
 - **Metadata Extraction**: Read file metadata, channel information, and statistics without deserializing messages
 - **ROS 2 Compatible**: Works with ROS 2 bag files stored in MCAP format
 
@@ -89,8 +89,26 @@ s3.path-style-access=true
 ```
 
 See Trino's [S3 documentation](https://trino.io/docs/current/object-storage/file-system-s3.html) for
-all properties. Azure (`fs.native-azure.enabled`) and Google Cloud Storage (`fs.native-gcs.enabled`)
-are available the same way, but aren't covered by this project's tests.
+all properties.
+
+#### Google Cloud Storage
+
+With a service account key:
+
+```properties
+connector.name=mcap
+fs.native-gcs.enabled=true
+gcs.json-key-file-path=/etc/trino/gcs-key.json
+```
+
+`SERVICE_ACCOUNT` is the default `gcs.auth-type` and needs `gcs.json-key-file-path` or
+`gcs.json-key`. To use Application Default Credentials instead (for example Workload Identity on GKE),
+set `gcs.auth-type=APPLICATION_DEFAULT`. If Trino finds no credentials that way, it sends requests
+without credentials, which only works for public buckets. See Trino's
+[GCS documentation](https://trino.io/docs/current/object-storage/file-system-gcs.html) for all
+properties.
+
+Azure (`fs.native-azure.enabled`) is available the same way, but isn't covered by this project's tests.
 
 #### Upgrading from `mcap.s3.*`
 
@@ -119,10 +137,11 @@ SELECT * FROM TABLE(system.mcap_metadata(PATH => '/data/mcap/robot_log.mcap'));
 
 From another catalog, qualify the function: `TABLE(mcap.system.mcap_metadata(PATH => '...'))`.
 
-### Query S3 Files
+### Query S3 or GCS Files
 
 ```sql
 SELECT * FROM TABLE(system.mcap_metadata(PATH => 's3://my-bucket/logs/robot_log.mcap'));
+SELECT * FROM TABLE(system.mcap_metadata(PATH => 'gs://my-bucket/logs/robot_log.mcap'));
 ```
 
 ### Paths
@@ -132,6 +151,7 @@ SELECT * FROM TABLE(system.mcap_metadata(PATH => 's3://my-bucket/logs/robot_log.
 | `/data/mcap/x.mcap` or `file:///data/mcap/x.mcap` | That file on the Trino server. It must be under `local.location` |
 | `local:///x.mcap` | `x.mcap` inside `local.location` |
 | `s3://bucket/x.mcap` | An S3 object |
+| `gs://bucket/x.mcap` | A GCS object |
 
 Relative paths are not supported.
 
@@ -217,12 +237,13 @@ The connector's classes are in `src/main/java/io/trino/plugin/mcap/`, its tests 
 
 ```bash
 make test-unit         # no Docker access needed by the tests themselves
-make test-integration  # builds the plugin, then runs TestMcapQueriesIT against Trino and S3Mock containers
+make test-integration  # builds the plugin, then runs TestMcapQueriesIT against Trino, S3Mock and fake-gcs-server
 make test              # everything
 ```
 
 The integration targets give the build container access to your Docker socket so that
-Testcontainers can start Trino and S3Mock. The other targets don't.
+Testcontainers can start Trino and the storage emulators. The other targets don't. The tests never
+use real cloud storage.
 
 ### Generating Test MCAP Files
 

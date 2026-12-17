@@ -68,9 +68,9 @@ catalog from loading.
   with `..`.
 - `file:` and `local:` URIs with a host, the `local.location` directory itself, and paths the JDK
   cannot represent (for example ones containing NUL) are rejected as `MCAP_INVALID_PATH`.
-- Any other scheme, such as `s3://`, passes through unchanged. If no filesystem is enabled for it,
-  the processor reports `MCAP_FILESYSTEM_NOT_ENABLED` with a hint such as
-  `fs.native-s3.enabled=true`.
+- Any other scheme, such as `s3://` or `gs://`, passes through unchanged. If no filesystem is
+  enabled for it, the processor reports `MCAP_FILESYSTEM_NOT_ENABLED` with a hint naming the
+  property for that scheme, such as `fs.native-gcs.enabled=true`.
 - **Symbolic links.** For local paths that exist, the resolver resolves the real path and
   requires it to stay under the real `local.location`. It returns that resolved path, so a link
   swapped in after the check does not redirect the read. Checking and opening are still separate
@@ -135,8 +135,9 @@ runs the `*IT` classes, which start containers.
   and serves them from memory. `TrackingInputFile` records which reads a test makes and that
   everything opened is closed.
 - **Integration.** `TestMcapQueriesIT` starts one `trinodb/trino:479` container with the packaged
-  plugin and one S3Mock container. Trino has two catalogs: `mcap` (local files and S3) and
-  `mcap_local` (local files only). The tests run SQL over JDBC to check fixture values read from
-  local files and from S3, `file:` URIs, missing files, paths outside `local.location`, invalid
+  plugin, one S3Mock container and one fake-gcs-server container. Trino has two catalogs: `mcap`
+  (local files, S3 and GCS) and `mcap_local` (local files only). The tests run SQL over JDBC to
+  check fixture values read from local files, S3 and GCS, `file:` URIs, missing files and
+  buckets, paths outside `local.location`, invalid
   files, the hint for a filesystem that is not enabled, and function resolution in the `system`
   schema.

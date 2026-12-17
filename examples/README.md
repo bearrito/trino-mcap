@@ -204,6 +204,9 @@ PATH => 'local:///file.mcap'
 
 -- S3 (needs fs.native-s3.enabled=true, see the main README)
 PATH => 's3://bucket-name/path/to/file.mcap'
+
+-- Google Cloud Storage (needs fs.native-gcs.enabled=true, see the main README)
+PATH => 'gs://bucket-name/path/to/file.mcap'
 ```
 
 ### Working with Arrays (Channels)

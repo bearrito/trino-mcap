@@ -17,7 +17,7 @@ import org.weakref.jmx.guice.MBeanModule;
 
 /**
  * Creates MCAP connectors. File access goes through Trino's FileSystemModule, so
- * catalogs use the standard filesystem properties (fs.native-s3.enabled, s3.*,
+ * catalogs use the standard filesystem properties (fs.native-s3.enabled, s3.*, fs.native-gcs.enabled, gcs.*,
  * fs.native-local.enabled, local.location, and so on).
  */
 public class McapConnectorFactory implements ConnectorFactory {
